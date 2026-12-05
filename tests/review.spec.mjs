@@ -14,6 +14,7 @@ async function custom(page, {raster = false, delay = 160, extra = {}, globe = fa
       layers: [{id: 'empty', type: 'background', paint: {'background-color': '#ee42da'}},
         raster ? {id: 'grid', type: 'raster', source: 'base', paint: {'raster-fade-duration': 0}}
           : {id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', paint: {'fill-color': '#378571', 'fill-antialias': false}}]};
+    window.lastStyle = style;
     camera.destroy();
     window.makeCamera = () => new PreparedCamera(document.getElementById('map'), {...options, createMap: (container, initial) =>
       new Map({container, style, center: [8.37, 49.19], zoom: 10, fadeDuration: 0, attributionControl: false, ...extra, ...initial})});
@@ -23,8 +24,11 @@ async function custom(page, {raster = false, delay = 160, extra = {}, globe = fa
 }
 
 test('the probe honours the live map limits: pitch 80 under maxPitch 85 arrives at 80', async ({page}) => {
-  await custom(page, {extra: {maxPitch: 85}});
+  await custom(page);
   const r = await page.evaluate(async () => {
+    // The first flight creates the probe; limits changed afterwards must still reach it.
+    await camera.flyTo({center: [8.4, 49.2], zoom: 10, duration: 400});
+    camera.map.setMaxPitch(85);
     const result = await camera.flyTo({center: [8.5, 49.3], zoom: 12, pitch: 80, duration: 800});
     return {mode: result.mode, pitch: camera.map.getPitch()};
   });
@@ -81,8 +85,15 @@ test('a warm-up that runs out of time flies anyway and reports what it could not
 test('flyTo right after construction waits for the style instead of throwing', async ({page}) => {
   await custom(page, {delay: 10});
   const r = await page.evaluate(async () => {
+    const {PreparedCamera} = await import('/dist/index.js');
+    const {Map} = await import('/node_modules/maplibre-gl/dist/maplibre-gl.mjs');
     camera.destroy();
-    window.camera = makeCamera();
+    // The style arrives well after the probe's own start-up, as with a slow style URL.
+    window.camera = new PreparedCamera(document.getElementById('map'), {createMap: (container, initial) => {
+      const map = new Map({container, center: [8.37, 49.19], zoom: 10, fadeDuration: 0, attributionControl: false, ...initial});
+      setTimeout(() => map.setStyle(lastStyle), 600);
+      return map;
+    }});
     return camera.flyTo({center: [8.5, 49.3], zoom: 11, duration: 600}).then(x => x.mode, e => e.name + ': ' + e.message);
   });
   expect(r).toBe('flight');
