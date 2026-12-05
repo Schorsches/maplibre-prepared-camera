@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prepared Camera 0.3.0 · device benchmark</title>
+<link rel="stylesheet" href="/node_modules/maplibre-gl/dist/maplibre-gl.css"><link rel="stylesheet" href="/demo/style.css"></head>
+<body><main><header><h1>Fly benchmark</h1></header>
+<div id="map" aria-label="Benchmark map"></div>
+<form><label>Tiles <select id="tiles"><option value="live">OpenFreeMap</option><option value="fixture">Local test tiles</option></select></label>
+<button type="button" id="run">Run benchmark</button><button type="button" id="copy">Copy JSON</button></form>
+<p id="status" role="status">Select Run. A full run takes about two minutes and downloads map tiles.</p>
+<pre id="out"></pre>
+</main><script type="module" src="/demo/bench.js"></script></body></html>
