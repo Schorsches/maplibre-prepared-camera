@@ -30,14 +30,15 @@ test('OpenFreeMap Liberty renders Karlsruhe and flies to Germersheim', async ({p
     const jump=await controller.jumpTo({center:[8.4037,49.0069],zoom:13});
     const karlsruhe=summarize();
     const positions=[];
-    controller.addEventListener('flightframe',e=>positions.push(e.detail.index));
+    controller.addEventListener('flightprogress',e=>positions.push(e.detail.k));
     const flight=await controller.flyTo({center:[8.37,49.19],zoom:12,duration:900});
     return {jump,karlsruhe,flight,positions,germersheim:summarize()};
   });
   console.log('OpenFreeMap', JSON.stringify(result));
   expect(result.jump.mode).toBe('jump');
   expect(result.flight.mode).toBe('flight');
-  expect(result.positions).toEqual(Array.from({length:28},(_,i)=>i));
+  expect(result.positions.length).toBeGreaterThan(10);
+  expect(result.positions.at(-1)).toBe(1);
   expect(result.karlsruhe.symbols).toBeGreaterThan(0);
   expect(result.germersheim.symbols).toBeGreaterThan(0);
   expect(result.germersheim.center[0]).toBeCloseTo(8.37);

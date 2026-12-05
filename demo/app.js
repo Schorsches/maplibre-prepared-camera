@@ -33,11 +33,11 @@ function transformRequest(url,type){
      (!live && url.startsWith(location.origin+'/tiles/')))) return {url:checkedProtocol+'://'+url};
   return {url};
 }
-const options = Object.fromEntries(['maxWaitMs','flightWaitMs','holdMs','maxHoldMs']
+const options = Object.fromEntries(['maxWaitMs','holdMs','maxHoldMs']
   .filter(key=>query.has(key)).map(key=>[key,Number(query.get(key))]));
 
 let created = 0;
-const controller = new PreparedCamera($('map'),{...(live ? {maxWaitMs:45000,flightWaitMs:240000} : {}), syncCameraDuringPlayback: !live && !query.has('canvasOnly'), ...options,createMap(container,camera) {
+const controller = new PreparedCamera($('map'),{...options,createMap(container,camera) {
   const fail = query.has('failStage') && created>0;
   created++;
   return new Map({container,style:live?'https://tiles.openfreemap.org/styles/liberty':fixture(fail),
@@ -46,12 +46,8 @@ const controller = new PreparedCamera($('map'),{...(live ? {maxWaitMs:45000,flig
 if (live) { $('switch').href='/?style=fixture'; $('switch').textContent='Use delayed test tiles'; }
 controller.map.on('error', event => {status.textContent=event.error.message;});
 controller.map.once('idle',()=>status.textContent=live?'Ready.':'Local test tiles · '+delay+' ms delay per request. Magenta shows missing coverage.');
-controller.addEventListener('preparationprogress',({detail})=>{
-  status.textContent='Preparing flight · '+detail.ready+' / '+detail.total+' frames';
-});
-controller.addEventListener('flightframe',({detail})=>{
-  if(detail.index===0) status.textContent='Flying…';
-});
+controller.addEventListener('flightprogress',()=>{ if(status.textContent!=='Flying…') status.textContent='Flying…'; });
+controller.addEventListener('flighthold',({detail})=>{ if(detail.forced) status.textContent='Flying without full coverage…'; });
 const select = () => ({center:places[Number($('place').value)], zoom:11});
 let action = 0;
 let preparedFlight;
@@ -108,9 +104,13 @@ async function go(kind) {
       preparedFlight=undefined;
       clearTimeout(preparationExpiry);
       const result=await(handle ? handle.play() : kind==='jump' ? controller.jumpTo(camera) : controller.flyTo({...camera,duration:1600}));
-      if(id===action) { status.textContent=result.mode+' · '+Math.round(result.preparationMs)+' ms preparation · '+result.samplesReady+' prepared frames'; offerReturn(); }
+      if(id===action) { status.textContent=describe(result); offerReturn(); }
     }
   } catch(error) {if(id===action) status.textContent=error.name==='AbortError'?'Cancelled.':error.message;}
+}
+function describe(r) {
+  if(r.mode!=='flight') return r.mode+' · '+Math.round(r.preparationMs)+' ms preparation';
+  return 'flight · '+Math.round(r.clickToMotionMs)+' ms to motion · stretch '+r.stretch.toFixed(2)+' · held '+Math.round(r.heldMs)+' ms'+(r.forcedAdvances?' · '+r.forcedAdvances+' frames without coverage':'');
 }
 $('fly').onclick=()=>go('fly'); $('jump').onclick=()=>go('jump');
 $('cancel').onclick=()=>{action++;clearPreparation();controller.cancel();controller.map.stop();status.textContent='Cancelled.';};

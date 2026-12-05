@@ -5,9 +5,9 @@ const dataModule = text=>'data:text/javascript;base64,'+Buffer.from(text).toStri
 const {version} = JSON.parse(await read('node_modules/maplibre-gl/package.json'));
 const cdn='https://cdn.jsdelivr.net/npm/maplibre-gl@'+version+'/dist/';
 const imports={};
-for(const name of ['readiness','flight','recording','probe','coverage','warmup','gated','index']){
+for(const name of ['readiness','flight','probe','coverage','warmup','gated','index']){
   const code=(await read('dist/'+name+'.js')).replaceAll("'./readiness.js'","'prepared/readiness'")
-    .replaceAll("'./flight.js'","'prepared/flight'").replaceAll("'./recording.js'","'prepared/recording'").replaceAll("'./probe.js'","'prepared/probe'")
+    .replaceAll("'./flight.js'","'prepared/flight'").replaceAll("'./probe.js'","'prepared/probe'")
     .replaceAll("'./coverage.js'","'prepared/coverage'").replaceAll("'./warmup.js'","'prepared/warmup'").replaceAll("'./gated.js'","'prepared/gated'");
   imports['prepared/'+name]=dataModule(code);
 }

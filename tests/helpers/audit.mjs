@@ -13,7 +13,7 @@ export async function openFixture(page, query = '') {
     const probe = document.createElement('canvas'); probe.width = 32; probe.height = 24;
     const ctx = probe.getContext('2d', {willReadFrequently: true});
     // Only a surface the user can actually see counts as covering the WebGL canvas.
-    const cover = () => [...document.querySelectorAll('.prepared-camera-frame, .prepared-camera-snapshot')]
+    const cover = () => [...document.querySelectorAll('.prepared-camera-snapshot')]
       .find(c => c.checkVisibility({visibilityProperty: true, opacityProperty: true}));
     const sample = (source, surface) => {
       ctx.globalCompositeOperation = 'copy'; ctx.drawImage(source, 0, 0, 32, 24);

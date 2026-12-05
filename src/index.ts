@@ -17,10 +17,6 @@ export interface PreparedCameraOptions {
   createMap: (container: HTMLElement, initialCamera?: JumpToOptions) => LibreMap;
   /** Deadline for destination readiness and handoff, in milliseconds. Default 5000. */
   maxWaitMs?: number;
-  /** Time available for recording all flight frames, in addition to destination preparation. Default 120000. */
-  flightWaitMs?: number;
-  /** Synchronize live geographic overlays during playback. Use false for a canvas-only basemap. Default true. */
-  syncCameraDuringPlayback?: boolean;
   /** Maximum lifetime of an unplayed, already prepared transition. Default 10000. */
   holdMs?: number;
   /** Use render for continuously repainting maps; idle otherwise includes placement and fading. */
@@ -91,8 +87,9 @@ export class PreparedCamera extends EventTarget {
     super();
     const readiness = options.readiness ?? 'idle';
     if (!['idle','render'].includes(readiness)) throw new RangeError('readiness');
-    this.#options = {...options, readiness, syncCameraDuringPlayback: options.syncCameraDuringPlayback ?? true,
-      flightWaitMs: numberOption(options.flightWaitMs ?? 120000, 1, 600000, 'flightWaitMs'),
+    for (const key of ['flightWaitMs', 'syncCameraDuringPlayback'])
+      if (key in options) throw new TypeError(`${key} was removed in 0.3.0: Fly no longer records frames (see the README migration notes).`);
+    this.#options = {...options, readiness,
       maxWaitMs: numberOption(options.maxWaitMs ?? 5000, 1, 120000, 'maxWaitMs'),
       holdMs: numberOption(options.holdMs ?? 10000, 1, 120000, 'holdMs'),
       maxHoldMs: numberOption(options.maxHoldMs ?? 2000, 0, 60000, 'maxHoldMs')};
@@ -224,7 +221,7 @@ export class PreparedCamera extends EventTarget {
       signal.throwIfAborted();
       map.jumpTo({...origin});
       map.jumpTo({...request.camera});
-      const wait = (view: 'origin' | 'destination', end: number) =>
+      const wait = (view: 'destination', end: number) =>
         waitForView(map, view, signal, end, this.#options);
       await wait('destination', deadline);
       signal.throwIfAborted();

@@ -1,7 +1,8 @@
 import type {FlyToOptions, JumpToOptions, Map as LibreMap} from 'maplibre-gl';
 import {rendered} from './readiness.js';
 
-export type View = 'origin' | 'route' | 'destination';
+/** acceptFrame runs only for a Jump destination since 0.3.0 (Fly no longer records route frames). */
+export type View = 'destination';
 export type AcceptFrame = (map: LibreMap, view: View) => boolean;
 export interface FlightPolicy {
   acceptFrame?: AcceptFrame;
