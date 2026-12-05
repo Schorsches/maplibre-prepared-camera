@@ -1,0 +1,92 @@
+import {test, expect} from '@playwright/test';
+import {openFixture, audit} from './helpers/audit.mjs';
+
+const berlin = {center: [13.405, 52.52], zoom: 11};
+
+for (const type of ['vector', 'raster']) test(`a cold ${type} flight starts within 1 s, shows no holes and keeps the visible map`, async ({page}) => {
+  await openFixture(page, 'delay=160&type=' + type);
+  const r = await audit(page, async t => {
+    const before = camera.map; const result = await camera.flyTo(t);
+    return {result, same: before === camera.map};
+  }, {...berlin, duration: 1600}, {duration: 1600});
+  console.log('cold 720 ' + type, JSON.stringify(r));
+  expect(r.error).toBeUndefined();
+  expect(r.value.result.mode).toBe('flight');
+  expect(r.value.same).toBe(true);
+  expect(r.framesWithHoles).toBe(0);
+  expect(r.magentaScreenshots).toBe(0);
+  expect(r.blankScreenshots).toBe(0);
+  expect(r.clickToMotionMs).toBeLessThan(1000);
+  expect(r.value.result.clickToMotionMs).toBeLessThan(1000);
+  expect(r.stretch).toBeGreaterThan(0.9);
+  expect(r.stretch).toBeLessThan(1.3);
+  expect(r.canvases).toBe(1);
+});
+
+test('a cold flight on a phone-sized viewport shows no holes', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await openFixture(page, 'delay=160');
+  const r = await audit(page, t => camera.flyTo(t), {...berlin, duration: 1600}, {duration: 1600});
+  console.log('cold 390', JSON.stringify(r));
+  expect(r.value.mode).toBe('flight');
+  expect(r.framesWithHoles).toBe(0);
+  expect(r.magentaScreenshots).toBe(0);
+});
+
+for (const [name, from, to] of [
+  ['padded, rotated and offset', {center: [8.37, 49.19], zoom: 10},
+    {center: [13.405, 52.52], zoom: 11, pitch: 32, bearing: 65, offset: [35, -10], padding: {top: 10, left: 25, right: 5, bottom: 0}}],
+  ['antimeridian', {center: [179, 20], zoom: 5}, {center: [-179, 21], zoom: 6}],
+]) {
+  test(`a ${name} flight ends exactly where native flyTo ends`, async ({page}) => {
+    await openFixture(page, 'delay=20');
+    const r = await page.evaluate(async ([from, to]) => {
+      const m = camera.map;
+      const settle = c => new Promise(res => { m.once('idle', res); m.jumpTo(c); });
+      await settle(from);
+      await new Promise(res => { m.once('moveend', res); m.flyTo({...to, duration: 300}); });
+      const native = {c: m.getCenter().toArray(), z: m.getZoom(), b: m.getBearing(), p: m.getPitch(), pad: m.getPadding()};
+      await settle({...from, bearing: 0, pitch: 0, padding: {top: 0, left: 0, right: 0, bottom: 0}});
+      const result = await camera.flyTo({...to, duration: 600});
+      const mm = camera.map;
+      return {native, mode: result.mode, ours: {c: mm.getCenter().toArray(), z: mm.getZoom(), b: mm.getBearing(), p: mm.getPitch(), pad: mm.getPadding()}};
+    }, [from, to]);
+    expect(r.mode).toBe('flight');
+    expect(r.ours.c[0]).toBeCloseTo(r.native.c[0], 6); expect(r.ours.c[1]).toBeCloseTo(r.native.c[1], 6);
+    expect(r.ours.z).toBeCloseTo(r.native.z, 6); expect(r.ours.b).toBeCloseTo(r.native.b, 6); expect(r.ours.p).toBeCloseTo(r.native.p, 6);
+    expect(r.ours.pad).toEqual(r.native.pad);
+  });
+}
+
+test('warm-up moves are tagged and hidden, and the snapshot is gone once the camera moves', async ({page}) => {
+  await openFixture(page, 'delay=160');
+  const r = await page.evaluate(async t => {
+    const m = camera.map; const warm = []; let snapshotAtFirstFlightMove;
+    const onMove = e => { if (e.preparedCamera === 'warmup') warm.push(!!document.querySelector('.prepared-camera-snapshot'));
+      else if (snapshotAtFirstFlightMove === undefined) snapshotAtFirstFlightMove = !!document.querySelector('.prepared-camera-snapshot'); };
+    m.on('move', onMove);
+    await camera.flyTo(t); m.off('move', onMove);
+    return {warmMoves: warm.length, allHidden: warm.every(Boolean), snapshotAtFirstFlightMove, left: document.querySelectorAll('.prepared-camera-snapshot').length};
+  }, {...berlin, duration: 1600});
+  expect(r.warmMoves).toBeGreaterThan(0);
+  expect(r.allHidden).toBe(true);
+  expect(r.snapshotAtFirstFlightMove).toBe(false);
+  expect(r.left).toBe(0);
+});
+
+test('an unreachable tile source holds the flight boundedly and reports it', async ({page}) => {
+  await openFixture(page, 'delay=20&maxHoldMs=400');
+  await page.route('**/tiles/**', route => route.abort());
+  const r = await page.evaluate(async t => {
+    const holds = []; camera.addEventListener('flighthold', e => holds.push(e.detail.heldMs));
+    const t0 = performance.now(); const result = await camera.flyTo(t).catch(e => ({error: e.name}));
+    return {result, ms: performance.now() - t0, holds: holds.length, lng: camera.map.getCenter().lng};
+  }, {...berlin, duration: 800});
+  console.log('unreachable', JSON.stringify(r));
+  expect(r.result.mode).toBe('flight');
+  expect(r.result.forcedAdvances).toBeGreaterThan(0);
+  expect(r.holds).toBeGreaterThan(0);
+  expect(r.lng).toBeCloseTo(berlin.center[0], 3);
+  expect(r.result.heldMs).toBeLessThan(400 + 100);
+  expect(r.ms).toBeLessThan(800 + 400 + 3000);
+});
