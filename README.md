@@ -97,12 +97,13 @@ const detach = navigation.onActiveChange((map) => {
 - A second Fly started mid-flight continues from the live camera.
 - `cancel()`, an `AbortSignal` or `destroy()` stops a Fly at any stage. Aborting during the warm-up restores the original view before the snapshot is removed.
 - A style change aborts a Fly at its current pose.
+- A transition started from the flight's final `moveend` doesn't cancel the finished one.
 
 ## Policy and failure behavior
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| maxWaitMs | 5000 | Deadline for Jump readiness and handoff, and for the Fly warm-up. |
+| maxWaitMs | 5000 | Deadline for Jump readiness and handoff, and for the Fly warm-up. A warm-up that runs out of time flies anyway; the gate then holds within `maxHoldMs` and reports forced frames. |
 | maxHoldMs | 2000 | Total time one Fly may wait for coverage. Once spent, the flight continues natively and counts the frames in `forcedAdvances`. |
 | holdMs | 10000 | Lifetime of a prepared handle before playback. |
 | readiness | idle | Jump: wait for a fresh MapLibre idle event, including fade and placement. Select render for continuously repainting styles. |
@@ -136,11 +137,11 @@ const detach = navigation.onActiveChange((map) => {
 
 ## How a Fly works
 
-1. **Probe.** A persistent hidden map with an empty style and the live map's size runs the same `flyTo` to read MapLibre's duration and to detect instant cases. It then steps through the arc synchronously with `map.redraw()` and records each pose with the tiles that would cover it, per tiled source (vector and raster; not image, video, canvas or `raster-dem`).
-2. **Warm-up.** If any pose has neither its tiles nor an ancestor up to 10 levels coarser in memory, the plugin freezes a snapshot of the current view, moves the live camera to two levels above the route's apex zoom until every pose is covered, returns to the start and removes the snapshot.
+1. **Probe.** A persistent hidden map with an empty style and the live map's size, zoom and pitch limits, bounds and projection runs the same `flyTo` to read MapLibre's duration and to detect instant cases. It then steps through the arc synchronously with `map.redraw()` and records each pose with the tiles that would cover it, per tiled source (vector and raster; not image, video, canvas or `raster-dem`).
+2. **Warm-up.** If any pose has neither its tiles nor an ancestor up to 10 levels coarser in memory, the plugin freezes a snapshot of the current view, moves the live camera to two levels above the route's apex zoom (or at most eight levels above a deeper pose, within MapLibre's placeholder reach) until every pose is covered, returns to the start and removes the snapshot.
 3. **Gated flight.** Native `flyTo` runs with an easing on a virtual clock. The clock advances only while every traced pose up to the next frame is covered, so a late tile slows the flight instead of showing background. The final traced pose is applied at the end, so a resize mid-flight doesn't shift the endpoint.
 
-**What "no holes" means.** Every ideal tile of every pose, or an ancestor within MapLibre's placeholder range, holds data in the live map's memory. Empty vector tiles (a provider-level 404 that MapLibre treats as empty data) and deliberately transparent layers are not detected. The demo turns HTTP tile errors into source errors through a protocol handler.
+**What "no holes" means.** Every ideal tile of every pose, or an ancestor within MapLibre's placeholder range, holds data in the live map's memory. Tiles MapLibre has evicted from its cache don't count. If coverage can't be reached within `maxHoldMs`, `forcedAdvances` says so. Empty vector tiles (a provider-level 404 that MapLibre treats as empty data) and deliberately transparent layers are not detected. The demo turns HTTP tile errors into source errors through a protocol handler.
 
 ## Reproduce the tests
 

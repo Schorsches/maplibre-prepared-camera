@@ -17,7 +17,9 @@ export interface GatedFlight {
  */
 export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number, poses: readonly Pose[], coverage: Coverage,
   ease: (t: number) => number, options: {maxHoldMs: number; signal: AbortSignal; eventData: object;
-    onProgress: (k: number) => void; onHold: (heldMs: number, forced: boolean) => void; onTakenOver: () => void}): Promise<GatedFlight> {
+    onProgress: (k: number) => void; onHold: (heldMs: number, forced: boolean) => void; onTakenOver: () => void;
+    /** Called once the flight has reached its end, before the final camera events fire. */
+    onFinish: () => void}): Promise<GatedFlight> {
   const {signal, maxHoldMs} = options;
   const covered = (pose: Pose) => pose.tiles.every(({sourceId, minzoom, ids}) => ids.every(id => coverage.covered(sourceId, id, minzoom)));
   const firstAtOrAfter = (k: number) => { const i = poses.findIndex(p => p.k >= k - 1e-9); return i < 0 ? poses.length - 1 : i; };
@@ -27,7 +29,17 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
     const out: GatedFlight = {firstMoveAt: 0, lastMoveAt: 0, heldMs: 0, forcedAdvances: 0};
     let done = false;
     // A resize mid-flight shifts MapLibre's own endpoint, so the traced final pose is applied last.
-    const finish = () => { done = true; cleanup(); live.stop(); live.jumpTo({...poses.at(-1)!.camera}, options.eventData); resolve(out); };
+    const finish = () => {
+      done = true; cleanup(); options.onFinish();
+      live.stop();
+      // Only when the endpoint moved (a resize mid-flight): every extra camera change is another moveend for listeners.
+      const end = poses.at(-1)!.camera, now = live.getCenter();
+      if (Math.abs(now.lng - end.center.lng) > 1e-9 || Math.abs(now.lat - end.center.lat) > 1e-9 || Math.abs(live.getZoom() - end.zoom) > 1e-9 ||
+        Math.abs(live.getBearing() - end.bearing) > 1e-9 || Math.abs(live.getPitch() - end.pitch) > 1e-9)
+        // The probe has no terrain, so its elevation is not the live map's.
+        live.jumpTo({...end, elevation: undefined}, options.eventData);
+      resolve(out);
+    };
     const aborted = () => { cleanup(); reject(signal.reason); };
     // Our segment ended without finishing: something else (input, another camera call) took the camera.
     const ended = (event: unknown) => {
@@ -36,7 +48,8 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
     };
     const moved = () => {
       const now = performance.now();
-      if (!out.firstMoveAt) out.firstMoveAt = now;
+      // MapLibre fires move on every frame, also while the gate holds at the start; motion begins when k does.
+      if (!out.firstMoveAt && k > 0) out.firstMoveAt = now;
       out.lastMoveAt = now;
       options.onProgress(k);
       if (virtual >= duration) finish();

@@ -1,11 +1,13 @@
 import type {Map as LibreMap} from 'maplibre-gl';
-import {observe} from './readiness.js';
+import {observe, TransitionTimeout} from './readiness.js';
 import {readCamera} from './flight.js';
 import type {Coverage} from './coverage.js';
 import type {Pose} from './probe.js';
 
 /** How many zoom levels below the route's lowest zoom the warm-up loads. */
 const WARM_LEVELS = 2;
+/** A warm view at most this many levels above a pose still yields an ancestor MapLibre draws (its limit is 10). */
+const REACH = 8;
 export const WARMUP = 'warmup';
 
 export function uncovered(coverage: Coverage, poses: readonly Pose[]) {
@@ -34,25 +36,30 @@ export async function warmUp(live: LibreMap, coverage: Coverage, poses: readonly
     return () => { live.off('render', copy); };
   }, () => live.triggerRepaint());
   live.getContainer().append(snapshot);
-  const settle = () => observe(signal, deadline, done => {
+  const settle = (end: number) => observe(signal, end, done => {
     const check = () => { if (live.areTilesLoaded()) done(); };
     live.on('render', check);
     return () => { live.off('render', check); };
   }, () => live.triggerRepaint());
   const apex = poses.reduce((a, b) => b.camera.zoom < a.camera.zoom ? b : a);
-  const zoom = Math.max(0, apex.camera.zoom - WARM_LEVELS);
+  const base = Math.max(0, apex.camera.zoom - WARM_LEVELS);
+  const returnBudget = Math.max(0, deadline - performance.now());
   let views = 0;
   try {
     for (const pose of poses) {
       if (!uncovered(coverage, poses)) break;
       if (!uncovered(coverage, [pose])) continue;
-      live.jumpTo({...pose.camera, zoom, elevation: undefined}, {preparedCamera: WARMUP});
+      // Deep poses far below the apex get their own, finer warm view so an ancestor stays within reach.
+      live.jumpTo({...pose.camera, zoom: Math.max(base, pose.camera.zoom - REACH), elevation: undefined}, {preparedCamera: WARMUP});
       views++;
-      await settle();
+      try { await settle(deadline); }
+      catch (error) { if (error instanceof TransitionTimeout) break; throw error; }
     }
   } finally {
     live.jumpTo({...origin}, {preparedCamera: WARMUP});
-    try { if (!signal.aborted) await settle(); } finally { snapshot.remove(); }
+    // Out of time: fly anyway. The gate holds where coverage is missing and reports forced frames.
+    try { if (!signal.aborted) await settle(performance.now() + returnBudget).catch(error => { if (!(error instanceof TransitionTimeout)) throw error; }); }
+    finally { snapshot.remove(); }
   }
   return {views};
 }

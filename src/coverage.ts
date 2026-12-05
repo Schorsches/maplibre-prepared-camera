@@ -1,6 +1,7 @@
 import type {Map as LibreMap, OverscaledTileID} from 'maplibre-gl';
 
-type TileLike = {hasData(): boolean};
+type TileLike = {hasData(): boolean; tileID?: OverscaledTileID};
+type UnloadingSource = {unloadTile?: (tile: TileLike) => unknown};
 type TileEvent = {sourceId?: string; tile?: TileLike; coord?: OverscaledTileID};
 
 /** MapLibre draws a missing tile from an in-memory ancestor up to this many levels coarser. */
@@ -12,7 +13,9 @@ const MAX_UNDERZOOMING = 10;
  */
 export class Coverage {
   readonly #tiles = new Map<string, Map<string, TileLike>>();
+  readonly #watched = new WeakSet<object>();
   readonly #release: () => void;
+  #released = false;
 
   constructor(map: LibreMap) {
     const note = (event: unknown) => {
@@ -21,6 +24,7 @@ export class Coverage {
       let tiles = this.#tiles.get(sourceId);
       if (!tiles) this.#tiles.set(sourceId, tiles = new Map());
       tiles.set(coord.key, tile);
+      this.#watchEviction(map, sourceId);
     };
     map.on('dataloading', note);
     map.on('data', note);
@@ -36,5 +40,22 @@ export class Coverage {
     return false;
   }
 
-  release() { this.#release(); this.#tiles.clear(); }
+  /**
+   * MapLibre evicts tiles without an event, and an evicted raster tile still reports hasData(). Every
+   * eviction goes through the source's unloadTile (part of the public Source interface), so forget the
+   * tile there. This also keeps the registry from growing for the life of the map.
+   */
+  #watchEviction(map: LibreMap, sourceId: string) {
+    const source = map.getSource(sourceId) as unknown as UnloadingSource | undefined;
+    if (!source || this.#watched.has(source)) return;
+    this.#watched.add(source);
+    const unload = source.unloadTile;
+    source.unloadTile = (tile: TileLike) => {
+      const key = tile.tileID?.key, tiles = this.#tiles.get(sourceId);
+      if (!this.#released && key !== undefined && tiles?.get(key) === tile) tiles.delete(key);
+      return unload?.call(source, tile);
+    };
+  }
+
+  release() { this.#released = true; this.#release(); this.#tiles.clear(); }
 }

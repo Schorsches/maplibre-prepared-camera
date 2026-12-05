@@ -51,6 +51,18 @@ export function rendered(map: LibreMap, signal: AbortSignal, deadline: number,
   }, () => map.triggerRepaint());
 }
 
+/**
+ * Resolves once the style document is parsed. Unlike isStyleLoaded(), this does not wait for tiles,
+ * so it also holds for a map that is moving or loading.
+ */
+export function styleParsed(map: LibreMap, signal: AbortSignal, deadline: number): Promise<void> {
+  if (map.getStyle()) return Promise.resolve();
+  return observe(signal, deadline, done => {
+    map.on('style.load', done);
+    return () => { map.off('style.load', done); };
+  }, () => {});
+}
+
 export function styleReady(map: LibreMap, signal: AbortSignal, deadline: number): Promise<void> {
   if (map.isStyleLoaded()) return Promise.resolve();
   return observe(signal, deadline, done => {

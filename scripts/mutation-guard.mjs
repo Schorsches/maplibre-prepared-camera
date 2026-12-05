@@ -19,9 +19,21 @@ const mutants = [
     replace: 'const contextLost = cancel;'},
   {name: 'resize cancels a prepared Jump', file: 'dist/index.js',
     find: "const resized = () => { if (request.kind === 'fly')", replace: 'const resized = () => { if (true)'},
+  {name: 'evicted tiles still count as coverage', file: 'dist/coverage.js',
+    find: 'this.#watchEviction(map, sourceId);', replace: ''},
+  {name: 'takeover stops a camera call made inside a listener', file: 'dist/index.js',
+    find: 'onTakenOver: () => { job.flying = false;', replace: 'onTakenOver: () => {'},
+  {name: 'flight settles after its final moveend', file: 'dist/index.js',
+    find: 'onFinish: () => {', replace: 'onFinish: () => { return;'},
+  {name: 'trace before the live style loads', file: 'dist/index.js',
+    find: 'await styleParsed(originMap, signal, deadline);', replace: ''},
+  {name: 'probe ignores the live map limits', file: 'dist/probe.js',
+    find: '    #sync(live) {', replace: '    #sync(live) { return;'},
+  {name: 'warm-up timeout rejects the Fly', file: 'dist/warmup.js',
+    find: 'if (error instanceof TransitionTimeout)\n                    break;', replace: 'if (false) break;'},
 ];
 
-const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs', 'tests/jump.spec.mjs'];
+const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs', 'tests/jump.spec.mjs', 'tests/review.spec.mjs'];
 let applicable = 0, survivors = [];
 for (const m of mutants) {
   let original;
