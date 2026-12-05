@@ -3,6 +3,7 @@ import {styleReady, TransitionTimeout} from './readiness.js';
 import {copyCamera, readCamera, waitForView, type AcceptFrame} from './flight.js';
 export type {AcceptFrame, View} from './flight.js';
 import {recordFlight, playRecording} from './recording.js';
+import {Probe} from './probe.js';
 export {TransitionTimeout};
 
 export type CameraRequest =
@@ -27,7 +28,10 @@ export interface PreparedCameraOptions {
 }
 
 export interface TransitionResult {
-  mode: 'jump' | 'flight';
+  /** instant: MapLibre would not animate this flyTo (reduced motion, animate false, maxDuration), so it ran natively. */
+  mode: 'jump' | 'flight' | 'instant';
+  /** Flight duration in milliseconds as MapLibre resolves it, for flights. */
+  durationMs?: number;
   reason: 'requested' | 'instant';
   samplesReady: number;
   preparationMs: number;
@@ -65,6 +69,7 @@ export class PreparedCamera extends EventTarget {
   #front: Surface;
   #job?: Job;
   #disposed = false;
+  #probe?: Probe;
 
   constructor(host: HTMLElement, options: PreparedCameraOptions) {
     super();
@@ -169,6 +174,14 @@ export class PreparedCamera extends EventTarget {
     const started = performance.now();
     const deadline = started + this.#options.maxWaitMs;
     try {
+      let flightDuration: number | undefined;
+      if (request.kind === 'fly') {
+        this.#probe ??= new Probe(this.#root, originMap);
+        flightDuration = await this.#probe.measure(originMap, request.camera, signal, deadline);
+        signal.throwIfAborted();
+        if (flightDuration === undefined) return this.#instant(job, request.camera, started, stopOriginWatch);
+        request.camera.duration = flightDuration;
+      }
       const initial = request.kind === 'jump' ? {...origin, ...request.camera} : origin;
       const stage = this.#surface(true, initial);
       job.stage = stage;
@@ -207,7 +220,8 @@ export class PreparedCamera extends EventTarget {
       }
       const result: TransitionResult = Object.freeze({mode:movie?'flight':'jump',
         reason:request.kind==='fly'&&!movie?'instant':'requested',
-        samplesReady:movie?.frames.length ?? 0, preparationMs:performance.now()-started});
+        samplesReady:movie?.frames.length ?? 0, preparationMs:performance.now()-started,
+        ...(flightDuration !== undefined ? {durationMs: flightDuration} : {})});
       const expiry = setTimeout(cancel, this.#options.holdMs);
       job.clean.push(() => clearTimeout(expiry));
       let played: Promise<TransitionResult> | undefined;
@@ -259,10 +273,31 @@ export class PreparedCamera extends EventTarget {
     }
   }
 
+  /** MapLibre would not animate: run its own flyTo on the visible map, exactly as the caller asked. */
+  #instant(job: Job, camera: FlyToOptions, started: number, stopOriginWatch: () => void): PreparedTransition {
+    const result: TransitionResult = Object.freeze({mode: 'instant', reason: 'instant', samplesReady: 0,
+      preparationMs: performance.now() - started});
+    const expiry = setTimeout(() => this.#abort(job, abortError('The prepared transition expired')), this.#options.holdMs);
+    job.clean.push(() => clearTimeout(expiry));
+    let played: Promise<TransitionResult> | undefined;
+    const play = async () => {
+      job.controller.signal.throwIfAborted();
+      stopOriginWatch();
+      this.map.flyTo({...camera});
+      this.#job = undefined;
+      for (const release of job.clean.splice(0)) release();
+      return result;
+    };
+    return {result, cancel: () => this.#abort(job, abortError('Transition cancelled')),
+      play: () => played ??= play().catch(error => { this.#abort(job, error); throw error; })};
+  }
+
   destroy(): void {
     if (this.#disposed) return;
     this.#disposed = true;
     this.cancel();
+    this.#probe?.remove();
+    this.#probe = undefined;
     remove(this.#front);
     this.#root.remove();
   }

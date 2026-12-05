@@ -70,7 +70,8 @@ export async function audit(page, action, arg, {duration} = {}) {
       screenshots: shotStats.length,
       blankScreenshots: shotStats.filter(s => s.land < 0.3).length,
       magentaScreenshots: shotStats.filter(s => s.magenta > 0.002).length,
-      canvases: document.querySelectorAll('.maplibregl-canvas').length,
+      canvases: [...document.querySelectorAll('.maplibregl-canvas')].filter(c => !c.closest('.prepared-camera-probe')).length,
+      probes: document.querySelectorAll('.prepared-camera-probe').length,
       end: camera.map.getCenter().toArray()
     };
   }, shots);

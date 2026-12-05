@@ -64,8 +64,8 @@ async function capture(map: LibreMap, signal: AbortSignal, deadline: number, pol
 
 export async function recordFlight(map: LibreMap, flight: FlyToOptions, origin: ReturnType<typeof readCamera>,
   signal: AbortSignal, deadline: number, policy: FlightPolicy, progress: (ready: number,total: number)=>void): Promise<Recording | undefined> {
-  const reduced = map.getContainer().ownerDocument.defaultView?.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  if (flight.animate===false || flight.duration===0 || (reduced && !flight.essential)) return;
+  // The probe already established that MapLibre animates this flight, and its duration.
+  if (flight.animate===false || flight.duration===0) return;
   map.jumpTo({...origin});
   const duration = await nativeDuration(map,flight,signal,deadline);
   signal.throwIfAborted();

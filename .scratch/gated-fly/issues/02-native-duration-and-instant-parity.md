@@ -4,8 +4,8 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] With `duration` omitted, the reported duration is within 1 frame of a native `flyTo` measured separately.
-- [ ] All four combinations of OS reduced motion × `reduceMotion` option match native behaviour, with no hang.
-- [ ] The probe is created once, matches the live map's size, and is removed by `destroy()`.
+- [x] With `duration` omitted, the reported duration is within 1 frame of a native `flyTo` measured separately.
+- [x] All four combinations of OS reduced motion × `reduceMotion` option match native behaviour, with no hang.
+- [x] The probe is created once, matches the live map's size, and is removed by `destroy()`.
