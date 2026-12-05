@@ -7,8 +7,10 @@
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A forced context loss on the stage before reveal leaves the origin interactive with a live context.
-- [ ] A viewport resize between `prepare` and `play` still completes the Jump, with 0 hole frames.
-- [ ] An error injected after reveal keeps the revealed map.
+- [x] A forced context loss on the stage before reveal leaves the origin interactive with a live context.
+- [x] A viewport resize between `prepare` and `play` still completes the Jump, with 0 hole frames.
+- [x] An error injected after reveal keeps the revealed map.
+
+Also: origin `move` events that leave the camera unchanged (MapLibre fires them on resize) no longer cancel; a resize still cancels a prepared Fly, whose trace is sized for the old viewport. The dead revert-after-swap branch in `#abort` is gone.
