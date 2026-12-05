@@ -281,13 +281,18 @@ export class PreparedCamera extends EventTarget {
         const source = (event as {preparedCamera?: unknown}).preparedCamera;
         if (source !== tag && source !== WARMUP) this.#abort(job, abortError('The camera was moved'));
       };
+      const restyled = () => this.#abort(job, abortError('The style changed'));
       map.on('movestart', interrupted);
-      job.clean.push(() => map.off('movestart', interrupted));
+      map.on('style.load', restyled);
+      job.clean.push(() => { map.off('movestart', interrupted); map.off('style.load', restyled); });
       await warmUp(map, coverage, poses, signal, performance.now() + this.#options.maxWaitMs);
       const flight = await flyGated(map, camera, duration, poses, coverage, ease, {maxHoldMs: this.#options.maxHoldMs, signal,
         eventData: {preparedCamera: tag},
         onProgress: k => this.dispatchEvent(new CustomEvent('flightprogress', {detail: {k}})),
-        onHold: (heldMs, forced) => this.dispatchEvent(new CustomEvent('flighthold', {detail: {heldMs, forced}}))});
+        onHold: (heldMs, forced) => this.dispatchEvent(new CustomEvent('flighthold', {detail: {heldMs, forced}})),
+        // Whoever ended our segment owns the camera now. MapLibre stops before any new motion starts,
+        // so the stop() in #abort cannot cut theirs.
+        onTakenOver: () => this.#abort(job, abortError('The camera was moved'))});
       job.flying = false;
       signal.throwIfAborted();
       this.#job = undefined;

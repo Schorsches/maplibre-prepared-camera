@@ -8,9 +8,11 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A pointerdown mid-flight leaves the camera at the current pose, never the origin.
-- [ ] Abort at each stage (probe, trace, warm-up, flight) leaves no snapshot and no extra canvases, with the camera at its pre-warm-up or current pose.
-- [ ] An overlapping Fly starts from the live camera and completes with 0 hole frames.
-- [ ] A container resize mid-flight doesn't snap back.
+- [x] A pointerdown mid-flight leaves the camera at the current pose, never the origin.
+- [x] Abort at each stage (probe, trace, warm-up, flight) leaves no snapshot and no extra canvases, with the camera at its pre-warm-up or current pose.
+- [x] An overlapping Fly starts from the live camera and completes with 0 hole frames.
+- [x] A container resize mid-flight doesn't snap back.
+
+Also covered (tests/fly-lifecycle.spec.mjs): an external `flyTo` takes over (ours rejects, theirs completes), a drag takes over and keeps panning, a style change aborts at the current pose, and `destroy()` during warm-up leaves no canvas, probe or snapshot. The mutation guard now treats a mutant that no longer applies as a failure.

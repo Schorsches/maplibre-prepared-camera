@@ -10,14 +10,18 @@ const mutants = [
     find: 'if (!uncovered(coverage, poses))\n        return { views: 0 };', replace: 'return { views: 0 };'},
   {name: 'warm-up snapshot hidden', file: 'dist/warmup.js',
     find: 'z-index:1;pointer-events:none', replace: 'z-index:1;pointer-events:none;visibility:hidden'},
+  {name: 'final traced pose skipped', file: 'dist/gated.js',
+    find: ' live.jumpTo({ ...poses.at(-1).camera }, options.eventData);', replace: ''},
+  {name: 'style change ignored', file: 'dist/index.js',
+    find: "map.on('style.load', restyled);", replace: ''},
 ];
 
-const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs'];
+const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs'];
 let applicable = 0, survivors = [];
 for (const m of mutants) {
   let original;
-  try { original = await readFile(m.file, 'utf8'); } catch { console.log('n/a ', m.name); continue; }
-  if (!original.includes(m.find)) { console.log('n/a ', m.name); continue; }
+  try { original = await readFile(m.file, 'utf8'); } catch { console.log('STALE', m.name); survivors.push(m.name + ' (missing file)'); continue; }
+  if (!original.includes(m.find)) { console.log('STALE', m.name); survivors.push(m.name + ' (stale)'); continue; }
   applicable++;
   await writeFile(m.file, original.replace(m.find, m.replace));
   try {
@@ -28,5 +32,5 @@ for (const m of mutants) {
   } finally { await writeFile(m.file, original); }
 }
 if (!applicable) { console.error('No mutant applies to this build: update scripts/mutation-guard.mjs.'); process.exit(1); }
-if (survivors.length) { console.error('Surviving mutants: ' + survivors.join(', ')); process.exit(1); }
+if (survivors.length) { console.error('Surviving or stale mutants: ' + survivors.join(', ')); process.exit(1); }
 console.log(applicable + ' mutants killed');
