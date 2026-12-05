@@ -55,8 +55,11 @@ export interface PreparedTransition {
 }
 
 type Surface = {map: LibreMap; element: HTMLDivElement; coverage: Coverage};
-type Job = {controller: AbortController; stage?: Surface; previous?: Surface; flying: boolean; clean: (() => void)[]};
+type Job = {controller: AbortController; stage?: Surface; flying: boolean; clean: (() => void)[]};
 const abortError = (reason: string) => new DOMException(reason, 'AbortError');
+const cameraChanged = (a: ReturnType<typeof readCamera>, b: ReturnType<typeof readCamera>) =>
+  a.center.lng !== b.center.lng || a.center.lat !== b.center.lat || a.zoom !== b.zoom || a.bearing !== b.bearing ||
+  a.pitch !== b.pitch || a.roll !== b.roll;
 
 function numberOption(value: number, min: number, max: number, name: string) {
   if (!Number.isFinite(value) || value < min || value > max) throw new RangeError(name);
@@ -134,20 +137,6 @@ export class PreparedCamera extends EventTarget {
     job.controller.abort(reason);
     for (const release of job.clean.splice(0)) release();
     if (job.flying) this.map.stop();
-    if (job.previous) {
-      const previous = job.previous;
-      job.previous = undefined;
-      if ((reason as Error | undefined)?.name !== 'AbortError' && !this.#disposed) {
-        const failed = this.#front;
-        this.#front = previous;
-        hide(previous,false);
-        hide(failed,true);
-        this.dispatchEvent(new CustomEvent('activechange',{detail:{map:previous.map,previous:failed.map}}));
-        queueMicrotask(()=>remove(failed));
-      } else {
-        remove(previous);
-      }
-    }
     if (job.stage) { remove(job.stage); job.stage = undefined; }
   }
 
@@ -181,11 +170,15 @@ export class PreparedCamera extends EventTarget {
       this.#root.addEventListener(event, cancel, {capture: true, passive: true});
       job.clean.push(() => this.#root.removeEventListener(event, cancel, true));
     }
+    // A resize (a soft keyboard closing, say) fires move events but keeps the camera. The hidden Jump stage
+    // fills the same box and resizes with it; a traced Fly is sized for the old viewport, so only Fly cancels.
+    const moved = () => { if (cameraChanged(origin, readCamera(originMap))) cancel(); };
+    const resized = () => { if (request.kind === 'fly') cancel(); };
     const stopOriginWatch = () => {
-      originMap.off('move', cancel); originMap.off('resize', cancel);
+      originMap.off('move', moved); originMap.off('resize', resized);
       originMap.off('style.load', cancel); originMap.off('webglcontextlost', cancel);
     };
-    originMap.on('move', cancel); originMap.on('resize', cancel);
+    originMap.on('move', moved); originMap.on('resize', resized);
     originMap.on('style.load', cancel); originMap.on('webglcontextlost', cancel);
     job.clean.push(stopOriginWatch);
     const started = performance.now();
@@ -215,8 +208,9 @@ export class PreparedCamera extends EventTarget {
       };
       map.on('sourcedata',failedTile);
       map.on('error', onError);
-      map.on('webglcontextlost', cancel);
-      job.clean.push(() => { map.off('sourcedata',failedTile); map.off('error', onError); map.off('webglcontextlost', cancel); });
+      const contextLost = () => onError({error: new Error('The graphics context of the prepared map was lost.')});
+      map.on('webglcontextlost', contextLost);
+      job.clean.push(() => { map.off('sourcedata',failedTile); map.off('error', onError); map.off('webglcontextlost', contextLost); });
       await styleReady(map, signal, deadline);
       signal.throwIfAborted();
       map.jumpTo({...origin});
@@ -236,19 +230,18 @@ export class PreparedCamera extends EventTarget {
         // Recheck the rendered view on consumption (the prepared handle may have been held).
         await wait('destination', performance.now() + this.#options.maxWaitMs);
         signal.throwIfAborted();
-        stopOriginWatch();
         const focusWasOnMap = this.#front.element.contains(this.#root.ownerDocument.activeElement);
         const previous = this.#front;
+        // Reveal is the commit point: settle the job first so nothing after it can cancel or revert the Jump.
         this.#front = stage;
         job.stage = undefined;
+        this.#job = undefined;
+        for (const release of job.clean.splice(0)) release();
         hide(stage, false);
         hide(previous, true);
         if (focusWasOnMap) map.getCanvas().focus({preventScroll: true});
-        this.dispatchEvent(new CustomEvent('activechange', {detail: {map, previous: previous.map}}));
-        remove(previous);
-        signal.throwIfAborted();
-        this.#job = undefined;
-        for (const release of job.clean.splice(0)) release();
+        try { this.dispatchEvent(new CustomEvent('activechange', {detail: {map, previous: previous.map}})); }
+        finally { remove(previous); }
         return result;
       };
       return {result, cancel, play: () => played ??= play().catch(error => { this.#abort(job, error); throw error; })};

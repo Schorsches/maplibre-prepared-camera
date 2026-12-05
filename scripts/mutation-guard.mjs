@@ -14,9 +14,14 @@ const mutants = [
     find: ' live.jumpTo({ ...poses.at(-1).camera }, options.eventData);', replace: ''},
   {name: 'style change ignored', file: 'dist/index.js',
     find: "map.on('style.load', restyled);", replace: ''},
+  {name: 'Jump stage context loss reported as cancellation', file: 'dist/index.js',
+    find: "const contextLost = () => onError({ error: new Error('The graphics context of the prepared map was lost.') });",
+    replace: 'const contextLost = cancel;'},
+  {name: 'resize cancels a prepared Jump', file: 'dist/index.js',
+    find: "const resized = () => { if (request.kind === 'fly')", replace: 'const resized = () => { if (true)'},
 ];
 
-const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs'];
+const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs', 'tests/jump.spec.mjs'];
 let applicable = 0, survivors = [];
 for (const m of mutants) {
   let original;
