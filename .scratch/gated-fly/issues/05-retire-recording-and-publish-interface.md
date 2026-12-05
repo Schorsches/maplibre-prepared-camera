@@ -8,8 +8,10 @@
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] No PNG encoding or second map during any Fly (asserted through the canvas count and the absence of an overlay).
-- [ ] A prepared Fly played within the hold window starts faster than an unprepared one.
-- [ ] The README documents the interface, the events, the result fields and the migration from 0.2.0.
+- [x] No PNG encoding or second map during any Fly (asserted through the canvas count and the absence of an overlay).
+- [x] A prepared Fly played within the hold window starts faster than an unprepared one.
+- [x] The README documents the interface, the events, the result fields and the migration from 0.2.0.
+
+Also: removed 0.2.0 options throw a TypeError naming the migration (tests/interface.spec.mjs), and `acceptFrame`'s `View` narrowed to `'destination'`.

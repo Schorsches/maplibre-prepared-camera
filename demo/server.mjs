@@ -2,7 +2,7 @@ import http from 'node:http';
 import {join} from 'node:path';
 import {readFile} from 'node:fs/promises';
 const root = new URL('../', import.meta.url);
-const assets = new Set(['demo/index.html','demo/app.js','demo/style.css','dist/index.js','dist/readiness.js','dist/flight.js','dist/recording.js','dist/probe.js','dist/coverage.js','dist/warmup.js','dist/gated.js',
+const assets = new Set(['demo/index.html','demo/app.js','demo/style.css','dist/index.js','dist/readiness.js','dist/flight.js','dist/probe.js','dist/coverage.js','dist/warmup.js','dist/gated.js',
   ...['maplibre-gl.mjs','maplibre-gl-shared.mjs','maplibre-gl-worker.mjs','maplibre-gl.css'].map(p=>'node_modules/maplibre-gl/dist/'+p)]);
 const mime = {js:'application/javascript',mjs:'application/javascript',html:'text/html',css:'text/css',pbf:'application/x-protobuf',png:'image/png'};
 http.createServer(async (req,res) => {

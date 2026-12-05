@@ -12,25 +12,6 @@ async function open(page, query='') {
     const ctx = out.getContext('2d',{willReadFrequently:true});
     const last = new WeakMap();
     window.frames = [];
-    window.flightAudit = [];
-    const output = document.createElement('canvas');
-    const pixelRead = output.getContext('2d',{willReadFrequently:true});
-    controller.addEventListener('flightframe', ({detail})=>{
-      const layer=document.querySelector('.prepared-camera-frame');
-      const gl=controller.map.getCanvas();
-      const bounds=layer.getBoundingClientRect(), liveBounds=gl.getBoundingClientRect();
-      output.width=layer.width;output.height=layer.height;
-      pixelRead.drawImage(layer,0,0);
-      const pixels=pixelRead.getImageData(0,0,output.width,output.height).data;
-      let missing=0,hash=2166136261,land=0;
-      for(let j=0;j<pixels.length;j+=4){
-        if(pixels[j+3]!==255 || (pixels[j]>170 && pixels[j+1]<130 && pixels[j+2]>150)) missing++;
-        if(pixels[j]===55 && pixels[j+1]===133 && pixels[j+2]===113) land++;
-        hash=Math.imul(hash^pixels[j],16777619);
-      }
-      flightAudit.push({index:detail.index,missing,hash,land,pixels:pixels.length/4,
-        covers:Math.abs(bounds.width-liveBounds.width)<1.1 && Math.abs(bounds.height-liveBounds.height)<1.1 && Math.abs(bounds.left-liveBounds.left)<1 && Math.abs(bounds.top-liveBounds.top)<1 && getComputedStyle(gl).opacity==='0'});
-    });
     // Sample the just-drawn WebGL buffer before the browser discards it.
     const {Map} = await import('/node_modules/maplibre-gl/dist/maplibre-gl.mjs');
     const realFire=Map.prototype.fire;
@@ -41,7 +22,7 @@ async function open(page, query='') {
         let missing=0;
         for(let i=0;i<data.length;i+=4) if(data[i]>180 && data[i+1]<110 && data[i+2]>160) missing++;
         last.set(this,missing);
-        if(this===controller.map&&!document.querySelector('.prepared-camera-frame')) frames.push(missing);
+        if(this===controller.map) frames.push(missing);
       }
       return realFire.call(this,e,...args);
     };
