@@ -17,7 +17,7 @@ export interface GatedFlight {
  */
 export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number, poses: readonly Pose[], coverage: Coverage,
   ease: (t: number) => number, options: {maxHoldMs: number; signal: AbortSignal; eventData: object;
-    onProgress: (k: number) => void; onHold: (heldMs: number, forced: boolean) => void}): Promise<GatedFlight> {
+    onProgress: (k: number) => void; onHold: (heldMs: number, forced: boolean) => void; onTakenOver: () => void}): Promise<GatedFlight> {
   const {signal, maxHoldMs} = options;
   const covered = (pose: Pose) => pose.tiles.every(({sourceId, minzoom, ids}) => ids.every(id => coverage.covered(sourceId, id, minzoom)));
   const firstAtOrAfter = (k: number) => { const i = poses.findIndex(p => p.k >= k - 1e-9); return i < 0 ? poses.length - 1 : i; };
@@ -25,8 +25,15 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
     signal.throwIfAborted();
     let virtual = 0, k = 0, last = performance.now(), holdStart = 0;
     const out: GatedFlight = {firstMoveAt: 0, lastMoveAt: 0, heldMs: 0, forcedAdvances: 0};
-    const finish = () => { cleanup(); live.stop(); resolve(out); };
+    let done = false;
+    // A resize mid-flight shifts MapLibre's own endpoint, so the traced final pose is applied last.
+    const finish = () => { done = true; cleanup(); live.stop(); live.jumpTo({...poses.at(-1)!.camera}, options.eventData); resolve(out); };
     const aborted = () => { cleanup(); reject(signal.reason); };
+    // Our segment ended without finishing: something else (input, another camera call) took the camera.
+    const ended = (event: unknown) => {
+      if (done || (event as {preparedCamera?: unknown}).preparedCamera !== (options.eventData as {preparedCamera?: unknown}).preparedCamera) return;
+      cleanup(); options.onTakenOver(); reject(new DOMException('The camera was moved', 'AbortError'));
+    };
     const moved = () => {
       const now = performance.now();
       if (!out.firstMoveAt) out.firstMoveAt = now;
@@ -34,9 +41,10 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
       options.onProgress(k);
       if (virtual >= duration) finish();
     };
-    const cleanup = () => { signal.removeEventListener('abort', aborted); live.off('move', moved); };
+    const cleanup = () => { signal.removeEventListener('abort', aborted); live.off('move', moved); live.off('moveend', ended); };
     signal.addEventListener('abort', aborted, {once: true});
     live.on('move', moved);
+    live.on('moveend', ended);
     live.flyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => {
       const now = performance.now(), dt = Math.min(now - last, 50);
       last = now;
