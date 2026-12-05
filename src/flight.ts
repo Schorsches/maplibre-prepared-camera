@@ -34,3 +34,15 @@ export function waitForView(map: LibreMap, view: View, signal: AbortSignal, end:
   return rendered(map, signal, end, policy.readiness, accept && (() => accept(map, view)));
 }
 
+
+// MapLibre's default camera easing is CSS ease. Use the browser's own evaluator.
+export function easingFunction(map: LibreMap, flight: FlyToOptions) {
+  if (flight.easing) return flight.easing;
+  const effect = new KeyframeEffect(null, [], {duration:1000, easing:'ease', fill:'both'});
+  const timeline = new Animation(effect, map.getContainer().ownerDocument.timeline);
+  return (t: number) => {
+    timeline.currentTime = 1000*t;
+    return effect.getComputedTiming().progress ?? t;
+  };
+}
+

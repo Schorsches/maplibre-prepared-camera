@@ -1,9 +1,11 @@
 import type {FlyToOptions, JumpToOptions, Map as LibreMap} from 'maplibre-gl';
 import {styleReady, TransitionTimeout} from './readiness.js';
-import {copyCamera, readCamera, waitForView, type AcceptFrame} from './flight.js';
+import {copyCamera, easingFunction, readCamera, waitForView, type AcceptFrame} from './flight.js';
 export type {AcceptFrame, View} from './flight.js';
-import {recordFlight, playRecording} from './recording.js';
-import {Probe} from './probe.js';
+import {Probe, type Pose} from './probe.js';
+import {Coverage} from './coverage.js';
+import {warmUp, WARMUP} from './warmup.js';
+import {flyGated} from './gated.js';
 export {TransitionTimeout};
 
 export type CameraRequest =
@@ -25,6 +27,8 @@ export interface PreparedCameraOptions {
   readiness?: 'idle' | 'render';
   /** Optional content check at the current camera, evaluated at MapLibre idle. */
   acceptFrame?: AcceptFrame;
+  /** Total time one flight may wait for coverage before it continues without it, in milliseconds. Default 2000. */
+  maxHoldMs?: number;
 }
 
 export interface TransitionResult {
@@ -35,7 +39,18 @@ export interface TransitionResult {
   reason: 'requested' | 'instant';
   samplesReady: number;
   preparationMs: number;
+  /** Flights: from the call that started the motion (flyTo or play) to the first camera move. */
+  clickToMotionMs?: number;
+  /** Flights: visible motion time divided by the requested duration. */
+  stretch?: number;
+  /** Flights: total time the flight waited for coverage. */
+  heldMs?: number;
+  /** Flights: frames that advanced without coverage after the maxHoldMs budget was spent. */
+  forcedAdvances?: number;
 }
+
+const PLAY = Symbol('play');
+type InternalTransition = PreparedTransition & {[PLAY]?: (calledAt: number) => Promise<TransitionResult>};
 
 export interface PreparedTransition {
   readonly result: Readonly<TransitionResult>;
@@ -43,7 +58,7 @@ export interface PreparedTransition {
   cancel(): void;
 }
 
-type Surface = {map: LibreMap; element: HTMLDivElement};
+type Surface = {map: LibreMap; element: HTMLDivElement; coverage: Coverage};
 type Job = {controller: AbortController; stage?: Surface; previous?: Surface; flying: boolean; clean: (() => void)[]};
 const abortError = (reason: string) => new DOMException(reason, 'AbortError');
 
@@ -59,6 +74,7 @@ function hide(surface: Surface, hidden: boolean) {
 }
 
 function remove(surface: Surface) {
+  surface.coverage.release();
   try { surface.map.remove(); } finally { surface.element.remove(); }
 }
 
@@ -78,7 +94,8 @@ export class PreparedCamera extends EventTarget {
     this.#options = {...options, readiness, syncCameraDuringPlayback: options.syncCameraDuringPlayback ?? true,
       flightWaitMs: numberOption(options.flightWaitMs ?? 120000, 1, 600000, 'flightWaitMs'),
       maxWaitMs: numberOption(options.maxWaitMs ?? 5000, 1, 120000, 'maxWaitMs'),
-      holdMs: numberOption(options.holdMs ?? 10000, 1, 120000, 'holdMs')};
+      holdMs: numberOption(options.holdMs ?? 10000, 1, 120000, 'holdMs'),
+      maxHoldMs: numberOption(options.maxHoldMs ?? 2000, 0, 60000, 'maxHoldMs')};
     this.#root = host.ownerDocument.createElement('div');
     this.#root.style.cssText = 'position:relative;width:100%;height:100%;isolation:isolate';
     host.append(this.#root);
@@ -104,7 +121,8 @@ export class PreparedCamera extends EventTarget {
     if (hidden) { element.inert = true; element.style.visibility = 'hidden'; }
     this.#root.append(element);
     try {
-      const surface = {element, map: this.#options.createMap(element, initial)};
+      const map = this.#options.createMap(element, initial);
+      const surface = {element, map, coverage: new Coverage(map)};
       hide(surface, hidden);
       return surface;
     } catch (error) { element.remove(); throw error; }
@@ -141,7 +159,9 @@ export class PreparedCamera extends EventTarget {
   }
 
   async flyTo(camera: FlyToOptions, signal?: AbortSignal): Promise<TransitionResult> {
-    return (await this.prepare({kind: 'fly', camera}, signal)).play();
+    const calledAt = performance.now();
+    const prepared: InternalTransition = await this.prepare({kind: 'fly', camera}, signal);
+    return prepared[PLAY] ? prepared[PLAY](calledAt) : prepared.play();
   }
 
   async prepare(input: CameraRequest, external?: AbortSignal): Promise<PreparedTransition> {
@@ -174,13 +194,15 @@ export class PreparedCamera extends EventTarget {
     const started = performance.now();
     const deadline = started + this.#options.maxWaitMs;
     try {
-      let flightDuration: number | undefined;
       if (request.kind === 'fly') {
         this.#probe ??= new Probe(this.#root, originMap);
-        flightDuration = await this.#probe.measure(originMap, request.camera, signal, deadline);
+        const flightDuration = await this.#probe.measure(originMap, request.camera, signal, deadline);
         signal.throwIfAborted();
         if (flightDuration === undefined) return this.#instant(job, request.camera, started, stopOriginWatch);
-        request.camera.duration = flightDuration;
+        const ease = easingFunction(originMap, request.camera);
+        const poses = await this.#probe.trace(originMap, request.camera, flightDuration, ease, signal, deadline);
+        signal.throwIfAborted();
+        return this.#gatedFlight(job, request.camera, flightDuration, ease, poses, started, stopOriginWatch);
       }
       const initial = request.kind === 'jump' ? {...origin, ...request.camera} : origin;
       const stage = this.#surface(true, initial);
@@ -201,27 +223,13 @@ export class PreparedCamera extends EventTarget {
       await styleReady(map, signal, deadline);
       signal.throwIfAborted();
       map.jumpTo({...origin});
-      if (request.kind === 'jump') map.jumpTo({...request.camera});
-      else map.flyTo({...request.camera, animate: false, duration: 0});
+      map.jumpTo({...request.camera});
       const wait = (view: 'origin' | 'destination', end: number) =>
         waitForView(map, view, signal, end, this.#options);
       await wait('destination', deadline);
-      const destination = readCamera(map);
-      const movie = request.kind === 'fly'
-        ? await recordFlight(map, request.camera, origin, signal, performance.now()+this.#options.flightWaitMs,
-          this.#options, (ready,total)=>this.dispatchEvent(new CustomEvent('preparationprogress',{detail:{ready,total}})))
-        : undefined;
       signal.throwIfAborted();
-      if(movie) job.clean.push(()=>{movie.frames.length=0;});
-      // A caller-requested instant move may have been identified by native duration measurement.
-      if(request.kind==='fly' && !movie) {
-        map.jumpTo(destination);
-        await wait('destination',performance.now()+this.#options.maxWaitMs);
-      }
-      const result: TransitionResult = Object.freeze({mode:movie?'flight':'jump',
-        reason:request.kind==='fly'&&!movie?'instant':'requested',
-        samplesReady:movie?.frames.length ?? 0, preparationMs:performance.now()-started,
-        ...(flightDuration !== undefined ? {durationMs: flightDuration} : {})});
+      const result: TransitionResult = Object.freeze({mode: 'jump', reason: 'requested', samplesReady: 0,
+        preparationMs: performance.now() - started});
       const expiry = setTimeout(cancel, this.#options.holdMs);
       job.clean.push(() => clearTimeout(expiry));
       let played: Promise<TransitionResult> | undefined;
@@ -229,7 +237,7 @@ export class PreparedCamera extends EventTarget {
         signal.throwIfAborted();
         clearTimeout(expiry);
         // Recheck the rendered view on consumption (the prepared handle may have been held).
-        await wait(result.mode === 'flight' ? 'origin' : 'destination', performance.now() + this.#options.maxWaitMs);
+        await wait('destination', performance.now() + this.#options.maxWaitMs);
         signal.throwIfAborted();
         stopOriginWatch();
         const focusWasOnMap = this.#front.element.contains(this.#root.ownerDocument.activeElement);
@@ -239,28 +247,8 @@ export class PreparedCamera extends EventTarget {
         hide(stage, false);
         hide(previous, true);
         if (focusWasOnMap) map.getCanvas().focus({preventScroll: true});
-        if (movie) job.previous=previous;
         this.dispatchEvent(new CustomEvent('activechange', {detail: {map, previous: previous.map}}));
-        if (!movie) remove(previous);
-        signal.throwIfAborted();
-        if (movie && request.kind === 'fly') {
-          const tag = {};
-          job.flying = true;
-          // External programmatic moves and stop() must not resolve as a completed flight.
-          const interrupted = (e: unknown) => {
-            if ((e as {preparedCamera?: object}).preparedCamera !== tag) {
-              job.flying = false;
-              cancel();
-            }
-          };
-          map.on('movestart', interrupted);
-          job.clean.push(() => map.off('movestart', interrupted));
-          await playRecording(map,movie,request.camera,signal,destination,this.#options.maxWaitMs,this.#options,tag,
-            ()=>{ job.flying=false; cancel(); },
-            (index,total)=>this.dispatchEvent(new CustomEvent('flightframe',{detail:{index,total}})));
-          job.flying=false;
-          if (job.previous) { remove(job.previous); job.previous=undefined; }
-        }
+        remove(previous);
         signal.throwIfAborted();
         this.#job = undefined;
         for (const release of job.clean.splice(0)) release();
@@ -271,6 +259,45 @@ export class PreparedCamera extends EventTarget {
       this.#abort(job, error);
       throw error;
     }
+  }
+
+  /** A traced flight: warm coarse tiles behind a snapshot, then fly natively with the coverage gate. */
+  #gatedFlight(job: Job, camera: FlyToOptions, duration: number, ease: (t: number) => number, poses: Pose[],
+    started: number, stopOriginWatch: () => void): InternalTransition {
+    const signal = job.controller.signal;
+    const prepared: TransitionResult = Object.freeze({mode: 'flight', reason: 'requested', samplesReady: poses.length,
+      preparationMs: performance.now() - started, durationMs: duration});
+    const expiry = setTimeout(() => this.#abort(job, abortError('The prepared transition expired')), this.#options.holdMs);
+    job.clean.push(() => clearTimeout(expiry));
+    let played: Promise<TransitionResult> | undefined;
+    const play = async (calledAt: number): Promise<TransitionResult> => {
+      signal.throwIfAborted();
+      clearTimeout(expiry);
+      stopOriginWatch();
+      const map = this.map, coverage = this.#front.coverage, tag = {};
+      job.flying = true;
+      // Any camera change that is not ours ends the flight where it is.
+      const interrupted = (event: unknown) => {
+        const source = (event as {preparedCamera?: unknown}).preparedCamera;
+        if (source !== tag && source !== WARMUP) this.#abort(job, abortError('The camera was moved'));
+      };
+      map.on('movestart', interrupted);
+      job.clean.push(() => map.off('movestart', interrupted));
+      await warmUp(map, coverage, poses, signal, performance.now() + this.#options.maxWaitMs);
+      const flight = await flyGated(map, camera, duration, poses, coverage, ease, {maxHoldMs: this.#options.maxHoldMs, signal,
+        eventData: {preparedCamera: tag},
+        onProgress: k => this.dispatchEvent(new CustomEvent('flightprogress', {detail: {k}})),
+        onHold: (heldMs, forced) => this.dispatchEvent(new CustomEvent('flighthold', {detail: {heldMs, forced}}))});
+      job.flying = false;
+      signal.throwIfAborted();
+      this.#job = undefined;
+      for (const release of job.clean.splice(0)) release();
+      return Object.freeze({...prepared, clickToMotionMs: flight.firstMoveAt - calledAt,
+        stretch: (flight.lastMoveAt - flight.firstMoveAt) / duration, heldMs: flight.heldMs, forcedAdvances: flight.forcedAdvances});
+    };
+    const run = (calledAt: number) => played ??= play(calledAt).catch(error => { this.#abort(job, error); throw error; });
+    return {result: prepared, cancel: () => this.#abort(job, abortError('Transition cancelled')),
+      play: () => run(performance.now()), [PLAY]: run};
   }
 
   /** MapLibre would not animate: run its own flyTo on the visible map, exactly as the caller asked. */

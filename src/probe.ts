@@ -1,6 +1,12 @@
-import type {FlyToOptions, Map as LibreMap} from 'maplibre-gl';
+import type {FlyToOptions, Map as LibreMap, OverscaledTileID} from 'maplibre-gl';
 import {observe, styleReady} from './readiness.js';
 import {readCamera} from './flight.js';
+
+/** A traced pose: eased progress, camera, and the ideal tiles of each tiled source in use there. */
+export type Pose = {k: number; camera: ReturnType<typeof readCamera>; tiles: {sourceId: string; minzoom: number; ids: OverscaledTileID[]}[]};
+
+type TiledSource = {type: string; tiles?: string[]; tileID?: unknown; tileSize: number; minzoom: number; maxzoom: number;
+  roundZoom?: boolean; reparseOverscaled?: boolean; calculateTileZoom?: unknown};
 
 /**
  * A hidden map with an empty style and the visible map's size. MapLibre itself answers
@@ -55,7 +61,59 @@ export class Probe {
     return duration;
   }
 
+  /**
+   * Steps the probe along MapLibre's own path, one pose per frame, and records the ideal tiles
+   * of every tiled source the live style draws at that pose.
+   */
+  async trace(live: LibreMap, flight: FlyToOptions, duration: number, ease: (t: number) => number,
+    signal: AbortSignal, deadline: number): Promise<Pose[]> {
+    const count = Math.max(8, Math.min(48, Math.round(duration / 100)));
+    const poses: Pose[] = [];
+    const record = (k: number) => poses.push({k, camera: readCamera(this.map), tiles: idealTiles(this.map, live)});
+    this.map.jumpTo(readCamera(live));
+    record(0);
+    let step = 0, applied = 0;
+    await observe(signal, deadline, (done, fail) => {
+      const moved = () => {
+        if (applied !== step + 1) return;
+        try {
+          step++;
+          record(step >= count ? 1 : ease(step / count));
+          if (step >= count) done();
+        } catch (error) { fail(error); }
+      };
+      this.map.on('move', moved);
+      return () => { this.map.off('move', moved); if (this.map.isMoving()) this.map.stop(); };
+    }, () => this.map.flyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => {
+      applied = step + 1;
+      return applied >= count ? 1 : ease(applied / count);
+    }}));
+    return poses;
+  }
+
   remove() {
     try { this.map.remove(); } finally { this.#element.remove(); }
   }
+}
+
+function idealTiles(probe: LibreMap, live: LibreMap): Pose['tiles'] {
+  const zoom = probe.getZoom();
+  const style = live.getStyle();
+  const used = new Set<string>();
+  for (const layer of style.layers) {
+    if (!('source' in layer) || typeof layer.source !== 'string') continue;
+    if (layer.layout && 'visibility' in layer.layout && layer.layout.visibility === 'none') continue;
+    if ((layer.minzoom ?? 0) > zoom || (layer.maxzoom ?? 24) <= zoom) continue;
+    used.add(layer.source);
+  }
+  const tiles: Pose['tiles'] = [];
+  for (const sourceId of used) {
+    const source = live.getSource(sourceId) as unknown as TiledSource | undefined;
+    if (!source || !source.tiles || source.tileID || source.type === 'raster-dem') continue;
+    const ids = probe.coveringTiles({tileSize: source.tileSize, minzoom: source.minzoom, maxzoom: source.maxzoom,
+      roundZoom: source.roundZoom, reparseOverscaled: source.reparseOverscaled,
+      calculateTileZoom: source.calculateTileZoom} as Parameters<LibreMap['coveringTiles']>[0]);
+    tiles.push({sourceId, minzoom: source.minzoom, ids});
+  }
+  return tiles;
 }

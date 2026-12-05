@@ -33,7 +33,7 @@ function transformRequest(url,type){
      (!live && url.startsWith(location.origin+'/tiles/')))) return {url:checkedProtocol+'://'+url};
   return {url};
 }
-const options = Object.fromEntries(['maxWaitMs','flightWaitMs','holdMs']
+const options = Object.fromEntries(['maxWaitMs','flightWaitMs','holdMs','maxHoldMs']
   .filter(key=>query.has(key)).map(key=>[key,Number(query.get(key))]));
 
 let created = 0;

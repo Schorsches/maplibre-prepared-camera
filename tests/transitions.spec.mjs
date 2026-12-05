@@ -73,42 +73,6 @@ for (const type of ['vector','raster']) {
     expect(results.canvases).toBe(1);
   });
 }
-test('native flight uses sampled views and reaches the padded rotated endpoint',async({page})=>{
-  await open(page,'delay=30&maxWaitMs=12000');
-  const data=await page.evaluate(async()=>{
-    const fly={...target, duration:900,pitch:32,bearing:65,offset:[35,-10],padding:{top:10,left:25,right:5,bottom:0}};
-    const handle=await camera.prepare({kind:'fly',camera:fly});
-    const before=camera.map.getCenter().lng;
-    frames.length=0;
-    const result=await handle.play();
-    return {before,result,center:camera.map.getCenter().toArray(),pitch:camera.map.getPitch(),bearing:camera.map.getBearing(),frames:frames.slice()};
-  });
-  console.log('flight',JSON.stringify(data));
-  expect(data.before).toBeCloseTo(8.37);
-  expect(data.result.mode).toBe('flight');
-  expect(data.result.samplesReady).toBe(28);
-  expect(data.bearing).toBeCloseTo(65); expect(data.pitch).toBeCloseTo(32);
-  expect(await page.evaluate(()=>new Set(flightAudit.map(f=>f.hash)).size)).toBeGreaterThan(10);
-  expect(data.frames.at(-1)).toBe(0);
-});
-for (const type of ['raster','vector']) {
-  test(type+' cold flight presents every position with full-pixel coverage',async({page})=>{
-    await page.setViewportSize({width:390,height:844});
-    await open(page,'type='+type+'&delay=160'+(type==='vector'?'&canvasOnly=1':''));
-    const result=await page.evaluate(async()=>{
-      const r=await camera.flyTo({...target,duration:1000});
-      return {r,counts:flightAudit.map(f=>f.missing),covered:flightAudit.every(f=>f.covers),
-        land:flightAudit.every(f=>f.land>f.pixels/2),distinct:new Set(flightAudit.map(f=>f.hash)).size,pixels:flightAudit.reduce((n,f)=>n+f.pixels,0),
-        indices:flightAudit.map(f=>f.index)};
-    });
-    console.log('full-pixel '+type,JSON.stringify(result));
-    expect(result.r.mode).toBe('flight');
-    expect(result.indices).toEqual(Array.from({length:31},(_,i)=>i));
-    expect(result.covered).toBe(true);expect(result.land).toBe(true);
-    expect(result.distinct).toBeGreaterThan(20);
-    expect(Math.max(...result.counts)).toBe(0);
-  });
-}
 test('reduced motion preserves fly offset and skips route work',async({page})=>{
   await page.emulateMedia({reducedMotion:'reduce'});
   await open(page);
@@ -158,32 +122,6 @@ test('signal and subsequent user interaction discard speculative work',async({pa
     return {a,b,count:document.querySelectorAll('.maplibregl-canvas').length};
   });
   expect(result).toEqual({a:'AbortError',b:'AbortError',count:0});
-});
-test('cold flight comparison on a phone-sized viewport',async({page})=>{
-  await page.setViewportSize({width:390,height:844});
-  await open(page,'delay=160&maxWaitMs=7000');
-  const data=await page.evaluate(async()=>{
-    const fly={...target,duration:1200};
-    frames.length=0;
-    const nativeDone=camera.map.once('idle');
-    camera.map.flyTo(fly);
-    await nativeDone;
-    const base=frames.slice();
-    const reset=camera.map.once('idle');
-    camera.map.jumpTo({center:[8.37,49.19],zoom:10});
-    await reset;
-    frames.length=0;
-    const result=await camera.flyTo(fly);
-    const summarize=series=>({frames:series.length,blank:series.filter(n=>n===35).length,
-      worst:Math.max(...series),missing:series.reduce((a,b)=>a+b,0)/(35*series.length)});
-    return {native:summarize(base),prepared:summarize(flightAudit.map(f=>35*f.missing/f.pixels)),result};
-  });
-  console.log('phone flight',JSON.stringify(data));
-  expect(data.result.mode).toBe('flight');
-  expect(data.prepared.frames).toBe(37);
-  expect(data.prepared.worst).toBe(0);
-  expect(data.prepared.blank).toBe(0);
-  expect(data.prepared.missing).toBeLessThan(data.native.missing);
 });
 test('antimeridian flight finishes on the intended world copy',async({page})=>{
   await open(page,'delay=25&maxWaitMs=8000');
@@ -247,50 +185,4 @@ test('continuously repainting globe with an application protocol can use the ren
     } finally {c.destroy();removeProtocol('localgrid');}
   });
   expect(data.mode).toBe('jump');expect(data.loaded).toBeGreaterThan(0);expect(data.lng).toBeCloseTo(139.7);
-});
-test('a flight preparation deadline leaves the origin visible without a cut',async({page})=>{
-  await open(page,'delay=45&flightWaitMs=80');
-  const data=await page.evaluate(async()=>{
-    const old=camera.map;
-    const err=await camera.flyTo({...target,duration:350}).catch(e=>e.name);
-    return {err,origin:old===camera.map,frames:flightAudit.length};
-  });
-  expect(data).toEqual({err:'TimeoutError',origin:true,frames:0});
-});
-test('an external flight takes control without being stopped by the plugin',async({page})=>{
-  await open(page,'delay=10');
-  const data=await page.evaluate(async()=>{
-    const h=await camera.prepare({kind:'fly',camera:{...target,duration:2000}});
-    const unbind=camera.onActiveChange(map=>{
-      map.once('move',()=>setTimeout(()=>map.flyTo({center:[4,51],zoom:8,duration:300}),0));
-    });
-    const error=await h.play().catch(e=>e.name==='AbortError'?e.name:e.stack);
-    await camera.map.once('idle');
-    unbind();
-    return {error,lng:camera.map.getCenter().lng};
-  });
-  expect(data.error).toBe('AbortError'); expect(data.lng).toBeCloseTo(4);
-});
-test('a playback source error restores the covered origin',async({page})=>{
-  await open(page,'delay=20');
-  const data=await page.evaluate(async()=>{
-    const original=camera.map;
-    camera.addEventListener('flightframe',()=>camera.map.fire('error',{error:new Error('source unavailable')}),{once:true});
-    const message=await camera.flyTo({...target,duration:350}).catch(e=>e.message);
-    return {message,origin:camera.map===original,frames:flightAudit.length};
-  });
-  expect(data).toEqual({message:'source unavailable',origin:true,frames:1});
-});
-
-test('a missing HTTP vector tile prevents flight playback',async({page})=>{
-  await open(page,'delay=10');
-  await page.route('**/tiles/**/*.pbf*', route=>route.fulfill({status:404,body:''}));
-  const result=await page.evaluate(async()=>{
-    const origin=camera.map;
-    const message=await camera.flyTo({...target,duration:500}).catch(e=>e.message);
-    return {origin:origin===camera.map,message,frames:flightAudit.length};
-  });
-  expect(result.origin).toBe(true);
-  expect(result.frames).toBe(0);
-  expect(result.message).toContain('404');
 });

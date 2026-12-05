@@ -4,15 +4,15 @@ import {readFile, writeFile} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
 
 const mutants = [
-  {name: 'flight surface hidden', file: 'dist/recording.js',
-    find: "pointer-events:none';", replace: "pointer-events:none;visibility:hidden';"},
-  {name: 'first frames frozen', file: 'dist/recording.js',
-    find: 'ctx.drawImage(picture.source, 0, 0);', replace: 'if (i === 0 || i > 8) ctx.drawImage(picture.source, 0, 0);'},
-  {name: 'playback at half speed', file: 'dist/recording.js',
-    find: 'movie.duration / (limit - 1)', replace: '2 * movie.duration / (limit - 1)'},
+  {name: 'coverage gate disabled', file: 'dist/gated.js',
+    find: 'const covered = (pose) => pose.tiles', replace: 'const covered = (pose) => true || pose.tiles'},
+  {name: 'warm-up skipped', file: 'dist/warmup.js',
+    find: 'if (!uncovered(coverage, poses))\n        return { views: 0 };', replace: 'return { views: 0 };'},
+  {name: 'warm-up snapshot hidden', file: 'dist/warmup.js',
+    find: 'z-index:1;pointer-events:none', replace: 'z-index:1;pointer-events:none;visibility:hidden'},
 ];
 
-const spec = process.argv[2] ?? 'tests/audit.spec.mjs';
+const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs'];
 let applicable = 0, survivors = [];
 for (const m of mutants) {
   let original;
@@ -21,7 +21,7 @@ for (const m of mutants) {
   applicable++;
   await writeFile(m.file, original.replace(m.find, m.replace));
   try {
-    const run = spawnSync('npx', ['playwright', 'test', spec, '--trace', 'off', '--reporter=dot'], {encoding: 'utf8'});
+    const run = spawnSync('npx', ['playwright', 'test', ...specs, '--trace', 'off', '--reporter=dot'], {encoding: 'utf8'});
     const killed = run.status !== 0;
     console.log(killed ? 'kill' : 'SURVIVED', m.name);
     if (!killed) survivors.push(m.name);
