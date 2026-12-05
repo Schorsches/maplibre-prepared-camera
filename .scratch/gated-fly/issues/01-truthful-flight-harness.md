@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] A shared helper reports `{renders, framesWithHoles, clickToMotionMs, stretch, endCamera, canvases}` for any Fly call.
-- [ ] Against today's plain native `flyTo` on cold tiles, the helper reports holes (proves it can fail).
-- [ ] A screenshot-based check detects a hidden or blank map (verified with a deliberately broken build).
-- [ ] The mutation-guard script runs the suite against patched builds and fails if any mutant survives.
+- [x] A shared helper reports `{renders, framesWithHoles, clickToMotionMs, stretch, endCamera, canvases}` for any Fly call.
+- [x] Against today's plain native `flyTo` on cold tiles, the helper reports holes (proves it can fail).
+- [x] A screenshot-based check detects a hidden or blank map (verified with a deliberately broken build).
+- [x] The mutation-guard script runs the suite against patched builds and fails if any mutant survives.
