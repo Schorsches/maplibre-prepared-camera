@@ -1,0 +1,32 @@
+{
+  "name": "maplibre-prepared-camera",
+  "version": "0.2.0",
+  "description": "Render a destination before revealing a MapLibre camera transition.",
+  "type": "module",
+  "sideEffects": false,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "BENCHMARK.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && playwright test",
+    "demo": "npm run build && node demo/server.mjs",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "maplibre-gl": "^6.0.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.58.2",
+    "maplibre-gl": "6.21.0",
+    "typescript": "5.9.3"
+  }
+}

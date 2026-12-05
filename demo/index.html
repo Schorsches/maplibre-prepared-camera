@@ -1,0 +1,11 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Prepared Camera 0.2.0 · MapLibre</title>
+<link rel="stylesheet" href="/node_modules/maplibre-gl/dist/maplibre-gl.css"><link rel="stylesheet" href="/demo/style.css"></head>
+<body><main><header><h1>Camera transitions</h1><a id="switch" href="/?style=live">Use OpenFreeMap</a></header>
+<div id="map" aria-label="Interactive map"></div>
+<form><label>Camera <select id="engine"><option>Prepared</option><option>Native</option></select></label>
+<label>Destination <select id="place"><option value="0">Berlin</option><option value="1">Brussels</option><option value="2">Germersheim</option></select></label>
+<button type="button" id="prepare">Prepare flight</button><button type="button" id="jump">Jump</button><button type="button" id="fly">Fly</button><button type="button" id="cancel">Cancel</button></form>
+<p id="status" role="status">Loading the map…</p>
+</main><script type="module" src="/demo/app.js"></script></body></html>
