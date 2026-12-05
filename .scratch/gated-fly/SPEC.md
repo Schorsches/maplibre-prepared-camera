@@ -99,7 +99,7 @@ Lower-detail placeholders may appear briefly; background never does. Jump keeps 
 - **Expected values** come from independent sources: a native `flyTo` of the same options for duration and arc parity, and literals for budgets.
 - **Mutation guard:** a scripted check that disabling the gate or the warm-up, or hiding the snapshot, makes the suite fail.
 - **Prior art:** the 0.2.0 hole-sampling harness and fixture server, and the prototype measurement script.
-- **CI budgets** (fixture, 160 ms tiles, SwiftShader, 720x540): click to motion ≤ 1000 ms for a 1.6 s flight, 0 visible hole frames, one WebGL canvas. Real-device latency and stretch are measured by the benchmark script, not asserted in CI.
+- **CI budgets** (fixture, 160 ms tiles, SwiftShader, 720x540): click to motion ≤ 1000 ms for a 1.6 s flight, 0 visible hole frames, one visible WebGL renderer (the empty-style probe is the only other context). Real-device latency and stretch are measured by the benchmark script, not asserted in CI.
 
 ## Out of Scope
 

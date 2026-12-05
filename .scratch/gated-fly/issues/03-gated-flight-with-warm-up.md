@@ -8,6 +8,6 @@
 
 - [ ] Cold fixture flight (160 ms tiles, 720x540 and 390x844): 0 visible hole frames, click to motion ≤ 1000 ms at 720x540.
 - [ ] The final camera equals a native `flyTo` endpoint, including offset, padding, bearing and pitch, and an antimeridian route.
-- [ ] One WebGL canvas for the whole Fly, and the same Map object before and after.
+- [ ] One visible WebGL renderer for the whole Fly (plus the empty-style probe), and the same Map object before and after.
 - [ ] Warm-up movement events carry `{preparedCamera: 'warmup'}`, and the snapshot is gone after motion starts.
 - [ ] With an unreachable tile source, the flight holds at most `maxHoldMs` per stall, completes, and reports `forcedAdvances > 0`.
