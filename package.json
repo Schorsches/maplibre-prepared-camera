@@ -19,7 +19,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && playwright test",
     "demo": "npm run build && node demo/server.mjs",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "mutation-guard": "npm run build && node scripts/mutation-guard.mjs"
   },
   "peerDependencies": {
     "maplibre-gl": "^6.0.0"
