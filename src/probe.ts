@@ -27,13 +27,14 @@ export class Probe {
     const MapClass = live.constructor as new (options: object) => LibreMap;
     try {
       this.map = new MapClass({container: element, style: {version: 8, sources: {}, layers: []},
-        interactive: false, attributionControl: false, ...readCamera(live)});
+        interactive: false, attributionControl: false, ...limits(live), ...readCamera(live)});
     } catch (error) { element.remove(); throw error; }
   }
 
   /** Resolves with the flight duration MapLibre would use, or undefined when it would not animate. */
   async measure(live: LibreMap, flight: FlyToOptions, signal: AbortSignal, deadline: number): Promise<number | undefined> {
     await styleReady(this.map, signal, deadline);
+    this.#sync(live);
     this.map.jumpTo(readCamera(live));
     let instant = false, inCall = false, finish = () => {};
     const samples: [number, number][] = [];
@@ -55,7 +56,8 @@ export class Probe {
     });
     if (instant) return undefined;
     if (flight.duration !== undefined) return flight.duration;
-    const [a, b] = [samples[0]!, samples.at(-1)!];
+    // The first call is skewed by setup time.
+    const [a, b] = [samples[1]!, samples.at(-1)!];
     const duration = (b[0] - a[0]) / (b[1] - a[1]);
     if (!Number.isFinite(duration) || duration <= 0) throw new RangeError('Invalid flight duration');
     return duration;
@@ -70,6 +72,7 @@ export class Probe {
     signal: AbortSignal): Promise<Pose[]> {
     signal.throwIfAborted();
     const count = Math.max(8, Math.min(48, Math.round(duration / 100)));
+    this.#sync(live);
     const layers = drawnLayers(live), poses: Pose[] = [];
     const record = (k: number) => poses.push({k, camera: readCamera(this.map), tiles: idealTiles(this.map, live, layers)});
     this.map.jumpTo(readCamera(live));
@@ -86,9 +89,27 @@ export class Probe {
     return poses;
   }
 
+  /** Clamping and projection change a flight's path and duration, so the probe follows the live map's. */
+  #sync(live: LibreMap) {
+    const p = this.map, l = limits(live);
+    if (p.getMinZoom() !== l.minZoom) p.setMinZoom(l.minZoom);
+    if (p.getMaxZoom() !== l.maxZoom) p.setMaxZoom(l.maxZoom);
+    if (p.getMinPitch() !== l.minPitch) p.setMinPitch(l.minPitch);
+    if (p.getMaxPitch() !== l.maxPitch) p.setMaxPitch(l.maxPitch);
+    if (String(p.getMaxBounds()?.toArray()) !== String(l.maxBounds?.toArray())) p.setMaxBounds(l.maxBounds ?? null);
+    if (p.getRenderWorldCopies() !== l.renderWorldCopies) p.setRenderWorldCopies(l.renderWorldCopies);
+    const projection = live.getProjection();
+    if (JSON.stringify(projection ?? null) !== JSON.stringify(p.getProjection() ?? null)) p.setProjection(projection ?? {type: 'mercator'});
+  }
+
   remove() {
     try { this.map.remove(); } finally { this.#element.remove(); }
   }
+}
+
+function limits(live: LibreMap) {
+  return {minZoom: live.getMinZoom(), maxZoom: live.getMaxZoom(), minPitch: live.getMinPitch(), maxPitch: live.getMaxPitch(),
+    maxBounds: live.getMaxBounds(), renderWorldCopies: live.getRenderWorldCopies()};
 }
 
 type DrawnLayer = {source: string; minzoom: number; maxzoom: number};

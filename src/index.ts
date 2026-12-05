@@ -1,5 +1,5 @@
 import type {FlyToOptions, JumpToOptions, Map as LibreMap} from 'maplibre-gl';
-import {styleReady, TransitionTimeout} from './readiness.js';
+import {styleParsed, styleReady, TransitionTimeout} from './readiness.js';
 import {copyCamera, easingFunction, readCamera, waitForView, type AcceptFrame} from './flight.js';
 export type {AcceptFrame, View} from './flight.js';
 import {Probe, type Pose} from './probe.js';
@@ -192,17 +192,22 @@ export class PreparedCamera extends EventTarget {
     // fills the same box and resizes with it; a traced Fly is sized for the old viewport, so only Fly cancels.
     const moved = () => { if (cameraChanged(origin, readCamera(originMap))) cancel(); };
     const resized = () => { if (request.kind === 'fly') cancel(); };
+    // The first style.load of a map created moments ago is not a style change.
+    let styleLoaded = originMap.getStyle() !== undefined;
+    const restyled = () => { if (styleLoaded) cancel(); styleLoaded = true; };
     const stopOriginWatch = () => {
       originMap.off('move', moved); originMap.off('resize', resized);
-      originMap.off('style.load', cancel); originMap.off('webglcontextlost', cancel);
+      originMap.off('style.load', restyled); originMap.off('webglcontextlost', cancel);
     };
     originMap.on('move', moved); originMap.on('resize', resized);
-    originMap.on('style.load', cancel); originMap.on('webglcontextlost', cancel);
+    originMap.on('style.load', restyled); originMap.on('webglcontextlost', cancel);
     job.clean.push(stopOriginWatch);
     const started = performance.now();
     const deadline = started + this.#options.maxWaitMs;
     try {
       if (request.kind === 'fly') {
+        // The trace reads the live style's layers and sources.
+        await styleParsed(originMap, signal, deadline);
         this.#probe ??= new Probe(this.#root, originMap);
         const flightDuration = await this.#probe.measure(originMap, request.camera, signal, deadline);
         signal.throwIfAborted();
@@ -298,9 +303,15 @@ export class PreparedCamera extends EventTarget {
         eventData: {preparedCamera: tag},
         onProgress: k => this.dispatchEvent(new CustomEvent('flightprogress', {detail: {k}})),
         onHold: (heldMs, forced) => this.dispatchEvent(new CustomEvent('flighthold', {detail: {heldMs, forced}})),
-        // Whoever ended our segment owns the camera now. MapLibre stops before any new motion starts,
-        // so the stop() in #abort cannot cut theirs.
-        onTakenOver: () => this.#abort(job, abortError('The camera was moved'))});
+        // Whoever ended our segment owns the camera now. A camera call made inside a MapLibre event listener
+        // is already scheduled when our moveend arrives, so stopping here would cut it off.
+        onTakenOver: () => { job.flying = false; this.#abort(job, abortError('The camera was moved')); },
+        // Settle before the final moveend, so a transition chained from that event doesn't cancel this one.
+        onFinish: () => {
+          job.flying = false;
+          if (this.#job === job) this.#job = undefined;
+          for (const release of job.clean.splice(0)) release();
+        }});
       job.flying = false;
       signal.throwIfAborted();
       this.#job = undefined;
