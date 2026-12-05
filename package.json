@@ -23,7 +23,7 @@
     "mutation-guard": "npm run build && node scripts/mutation-guard.mjs"
   },
   "peerDependencies": {
-    "maplibre-gl": "^6.0.0"
+    "maplibre-gl": "^6.21.0"
   },
   "devDependencies": {
     "@playwright/test": "1.58.2",

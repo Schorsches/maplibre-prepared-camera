@@ -6,7 +6,9 @@
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] `OPENFREEMAP_LIVE=1` passes with defaults and reports `forcedAdvances === 0`.
-- [ ] The benchmark script prints a comparable table per device. Instructions cover desktop GPU, Android and iPhone.
+- [x] `OPENFREEMAP_LIVE=1` passes with defaults and reports `forcedAdvances === 0`.
+- [x] The benchmark script prints a comparable table per device. Instructions cover desktop GPU, Android and iPhone.
+
+No real-device results yet: the script and instructions exist (BENCHMARK.md), the runs need the devices.

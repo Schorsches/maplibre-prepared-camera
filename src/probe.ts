@@ -62,32 +62,27 @@ export class Probe {
   }
 
   /**
-   * Steps the probe along MapLibre's own path, one pose per frame, and records the ideal tiles
-   * of every tiled source the live style draws at that pose.
+   * Steps the probe along MapLibre's own path and records the ideal tiles of every tiled source the
+   * live style draws at each pose. Map.redraw() runs MapLibre's camera frame synchronously, so the
+   * whole trace takes one task instead of one animation frame per pose.
    */
   async trace(live: LibreMap, flight: FlyToOptions, duration: number, ease: (t: number) => number,
-    signal: AbortSignal, deadline: number): Promise<Pose[]> {
+    signal: AbortSignal): Promise<Pose[]> {
+    signal.throwIfAborted();
     const count = Math.max(8, Math.min(48, Math.round(duration / 100)));
-    const poses: Pose[] = [];
-    const record = (k: number) => poses.push({k, camera: readCamera(this.map), tiles: idealTiles(this.map, live)});
+    const layers = drawnLayers(live), poses: Pose[] = [];
+    const record = (k: number) => poses.push({k, camera: readCamera(this.map), tiles: idealTiles(this.map, live, layers)});
     this.map.jumpTo(readCamera(live));
     record(0);
-    let step = 0, applied = 0;
-    await observe(signal, deadline, (done, fail) => {
-      const moved = () => {
-        if (applied !== step + 1) return;
-        try {
-          step++;
-          record(step >= count ? 1 : ease(step / count));
-          if (step >= count) done();
-        } catch (error) { fail(error); }
-      };
-      this.map.on('move', moved);
-      return () => { this.map.off('move', moved); if (this.map.isMoving()) this.map.stop(); };
-    }, () => this.map.flyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => {
-      applied = step + 1;
-      return applied >= count ? 1 : ease(applied / count);
-    }}));
+    let target = 0;
+    this.map.flyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => target});
+    try {
+      for (let step = 1; step <= count; step++) {
+        target = step >= count ? 1 : ease(step / count);
+        this.map.redraw();
+        record(target);
+      }
+    } finally { this.map.stop(); }
     return poses;
   }
 
@@ -96,16 +91,23 @@ export class Probe {
   }
 }
 
-function idealTiles(probe: LibreMap, live: LibreMap): Pose['tiles'] {
-  const zoom = probe.getZoom();
-  const style = live.getStyle();
-  const used = new Set<string>();
-  for (const layer of style.layers) {
+type DrawnLayer = {source: string; minzoom: number; maxzoom: number};
+
+/** Layers that draw from a source, read once per trace (getStyle() copies the whole style). */
+function drawnLayers(live: LibreMap): DrawnLayer[] {
+  const out: DrawnLayer[] = [];
+  for (const layer of live.getStyle().layers) {
     if (!('source' in layer) || typeof layer.source !== 'string') continue;
     if (layer.layout && 'visibility' in layer.layout && layer.layout.visibility === 'none') continue;
-    if ((layer.minzoom ?? 0) > zoom || (layer.maxzoom ?? 24) <= zoom) continue;
-    used.add(layer.source);
+    out.push({source: layer.source, minzoom: layer.minzoom ?? 0, maxzoom: layer.maxzoom ?? 24});
   }
+  return out;
+}
+
+function idealTiles(probe: LibreMap, live: LibreMap, layers: readonly DrawnLayer[]): Pose['tiles'] {
+  const zoom = probe.getZoom();
+  const used = new Set<string>();
+  for (const layer of layers) if (layer.minzoom <= zoom && layer.maxzoom > zoom) used.add(layer.source);
   const tiles: Pose['tiles'] = [];
   for (const sourceId of used) {
     const source = live.getSource(sourceId) as unknown as TiledSource | undefined;

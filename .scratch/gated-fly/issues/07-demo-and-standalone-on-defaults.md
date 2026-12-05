@@ -7,8 +7,8 @@
 
 **Blocked by:** 04, 05, 06
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] The standalone HTML regenerates byte-identically from `demo/export.mjs`.
-- [ ] Demo Fly and Jump work on fixture and live styles with default options.
-- [ ] BENCHMARK.md separates CI (software rendering) results from real-device results.
+- [x] The standalone HTML regenerates byte-identically from `demo/export.mjs`.
+- [x] Demo Fly and Jump work on fixture and live styles with default options.
+- [x] BENCHMARK.md separates CI (software rendering) results from real-device results.

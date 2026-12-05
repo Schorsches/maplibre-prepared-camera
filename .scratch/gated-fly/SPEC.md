@@ -56,7 +56,7 @@ Lower-detail placeholders may appear briefly; background never does. Jump keeps 
 
 **Decisions from the prototype:**
 - *Duration.* The native default duration comes from two later easing calls on the probe: `D = (now_b - now_a) / (t_b - t_a)`. If the probe's `flyTo` ends synchronously, MapLibre would not animate (reduced motion, `animate: false`, `maxDuration`), and the live map just calls native `flyTo`.
-- *Trace density.* `N = clamp(round(D / 100), 8, 48)` stepping-trace poses. Each records `coveringTiles` per tiled source, with the source's own `tileSize`, `minzoom`, `maxzoom`, `roundZoom`, `reparseOverscaled` and `calculateTileZoom`. The live eased progress trails the probe's, and the gate holds while a needed pose isn't traced yet.
+- *Trace density.* `N = clamp(round(D / 100), 8, 48)` stepping-trace poses, stepped synchronously with `map.redraw()` (one task, not one frame per pose). Each records `coveringTiles` per tiled source, with the source's own `tileSize`, `minzoom`, `maxzoom`, `roundZoom`, `reparseOverscaled` and `calculateTileZoom`. The live eased progress trails the probe's, and the gate holds while a needed pose isn't traced yet.
 - *Sources considered.* Only tiled sources: no image, video or canvas, and no `raster-dem` in 0.3.0. A source referenced only by layers that are hidden or out of their zoom range at a pose is skipped for that pose.
 - *Gate predicate (prototype, trimmed):*
 
@@ -111,5 +111,5 @@ Lower-detail placeholders may appear briefly; background never does. Jump keeps 
 
 ## Further Notes
 
-- The gate relies on MapLibre's placeholder rule (`maxUnderzooming = 10`, ancestors in memory) and the `Tile` reference in `data` events. Every supported MapLibre version must pass the suite, using the existing `MAPLIBRE_DIST` switch for 6.0.0, 6.15.0 and 6.21.0.
+- The gate relies on MapLibre's placeholder rule (`maxUnderzooming = 10`, ancestors in memory) and the `Tile` reference in `data` events. Every supported MapLibre version must pass the suite (`MAPLIBRE_DIST`). Only 6.21.0 retains cached ancestors as placeholders, so 0.3.0 supports 6.21+ and refuses older maps at construction.
 - The prototype branch `prototype/gated-fly` holds the throwaway code and measurements.
