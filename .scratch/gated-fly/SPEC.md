@@ -33,7 +33,7 @@ Lower-detail placeholders may appear briefly; background never does. Jump keeps 
 14. As an app developer, I want MapLibre's normal movement events during a Fly, and to be able to tell warm-up moves apart through event data, so that URL sync and analytics stay correct.
 15. As an app developer, I want a result with click-to-motion time, duration, stretch and held time, so that I can monitor real-world behaviour.
 16. As an app developer, I want `flighthold` and `flightprogress` events, so that I can show progress or log stalls.
-17. As an app developer, I want a bounded hold (`maxHoldMs`, default 2000), after which the flight proceeds and reports it, so that a broken tile source can't freeze the camera.
+17. As an app developer, I want a bounded hold (`maxHoldMs`, a total budget per flight, default 2000), after which the flight proceeds natively and reports it, so that a broken tile source can't freeze the camera.
 18. As an app developer, I want `cancel()`, an `AbortSignal` and `destroy()` to stop a Fly at any stage without leaving snapshots, listeners or probe maps behind.
 19. As an app developer, I want aborting during warm-up to restore the original view before the snapshot is removed, so that the user never sees warm-up camera moves.
 20. As an app developer, I want `prepare({kind: 'fly'})` to do the tracing ahead of confirmation, so that a confirmed Fly starts even sooner.
@@ -72,7 +72,7 @@ Lower-detail placeholders may appear briefly; background never does. Jump keeps 
 **Public interface (0.3.0):**
 - `flyTo(options: FlyToOptions, signal?)` returns `{mode: 'flight' | 'instant', durationMs, clickToMotionMs, stretch, heldMs, forcedAdvances}`.
 - `prepare({kind: 'fly'})` traces only. `play()` warms up and flies.
-- New options: `maxHoldMs` (default 2000). `maxWaitMs` keeps covering Jump readiness and warm-up.
+- New options: `maxHoldMs` (total hold budget per flight, default 2000). `maxWaitMs` keeps covering Jump readiness and warm-up.
 - Removed: `flightWaitMs`, `syncCameraDuringPlayback`, PNG recording and its byte budget.
 - `activechange` fires only for Jump.
 - New events: `flightprogress {k}` and `flighthold {heldMs}`. `preparationprogress` and `flightframe` are removed.

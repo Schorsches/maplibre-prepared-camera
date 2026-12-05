@@ -12,7 +12,9 @@ export async function openFixture(page, query = '') {
     const {Map} = await import('/node_modules/maplibre-gl/dist/maplibre-gl.mjs');
     const probe = document.createElement('canvas'); probe.width = 32; probe.height = 24;
     const ctx = probe.getContext('2d', {willReadFrequently: true});
-    const cover = () => document.querySelector('.prepared-camera-frame, .prepared-camera-snapshot');
+    // Only a surface the user can actually see counts as covering the WebGL canvas.
+    const cover = () => [...document.querySelectorAll('.prepared-camera-frame, .prepared-camera-snapshot')]
+      .find(c => c.checkVisibility({visibilityProperty: true, opacityProperty: true}));
     const sample = (source, surface) => {
       ctx.globalCompositeOperation = 'copy'; ctx.drawImage(source, 0, 0, 32, 24);
       const d = ctx.getImageData(0, 0, 32, 24).data; let missing = 0, hash = 2166136261;
@@ -31,7 +33,7 @@ export async function openFixture(page, query = '') {
 
 /** Runs `action` (a function evaluated in the page, returning a promise) and audits it. */
 export async function audit(page, action, arg, {duration} = {}) {
-  await page.evaluate(() => { window.__audit = {samples: []}; });
+  await page.evaluate(() => { window.__audit = {samples: [], shots: []}; });
   const map = page.locator('#map');
   const shots = [];
   const done = page.evaluate(async ([src, a]) => {
@@ -42,13 +44,16 @@ export async function audit(page, action, arg, {duration} = {}) {
   }, [action.toString(), arg]);
   let finished = false; done.finally(() => { finished = true; });
   while (!finished) {
+    // Capturing can stall a software renderer; remember when, so such stalls aren't blamed on the map.
+    const at = await page.evaluate(() => { const t = performance.now(); window.__audit?.shots.push([t, Infinity]); return t; }).catch(() => null);
     const png = await map.screenshot({animations: 'allow'}).catch(() => null);
+    await page.evaluate(at => { const s = window.__audit?.shots.find(x => x[0] === at); if (s) s[1] = performance.now(); }, at).catch(() => {});
     if (png) shots.push(png.toString('base64'));
     await page.waitForTimeout(120);
   }
   const {value, error} = await done;
   const report = await page.evaluate(async shots => {
-    const {samples, t0, t1} = window.__audit; window.__audit = undefined;
+    const {samples, t0, t1, shots: captures} = window.__audit; window.__audit = undefined;
     const c = document.createElement('canvas'); const x = c.getContext('2d', {willReadFrequently: true});
     const shotStats = [];
     for (const b64 of shots) {
@@ -59,7 +64,8 @@ export async function audit(page, action, arg, {duration} = {}) {
       shotStats.push({land: land / (64 * 48), magenta: magenta / (64 * 48)});
     }
     const changes = samples.filter((s, i) => i > 0 && s.hash !== samples[i - 1].hash);
-    const gaps = changes.slice(1).map((s, i) => s.t - changes[i].t);
+    const capturing = (a, b) => captures.some(([s, e]) => s < b && e > a);
+    const gaps = changes.slice(1).map((s, i) => capturing(changes[i].t, s.t) ? 0 : s.t - changes[i].t);
     return {
       renders: samples.length,
       framesWithHoles: samples.filter(s => s.missing > 0).length,

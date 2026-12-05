@@ -1,6 +1,6 @@
 import type {FlyToOptions, Map as LibreMap} from 'maplibre-gl';
 import {observe} from './readiness.js';
-import {readCamera, waitForView, type FlightPolicy} from './flight.js';
+import {easingFunction, readCamera, waitForView, type FlightPolicy} from './flight.js';
 
 type Frame = {progress: number; image: Blob};
 export interface Recording {
@@ -11,17 +11,6 @@ export interface Recording {
 }
 const fps = 30;
 const byteLimit = 64 * 1024 * 1024;
-
-// MapLibre's default camera easing is CSS ease. Use the browser's own evaluator.
-function easingFunction(map: LibreMap, flight: FlyToOptions) {
-  if (flight.easing) return flight.easing;
-  const effect = new KeyframeEffect(null, [], {duration:1000, easing:'ease', fill:'both'});
-  const timeline = new Animation(effect, map.getContainer().ownerDocument.timeline);
-  return (t: number) => {
-    timeline.currentTime = 1000*t;
-    return effect.getComputedTiming().progress ?? t;
-  };
-}
 
 async function nativeDuration(map: LibreMap, flight: FlyToOptions, signal: AbortSignal, deadline: number) {
   if (flight.duration !== undefined) return flight.duration;
