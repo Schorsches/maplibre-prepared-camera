@@ -2,7 +2,7 @@ import {test, expect} from '@playwright/test';
 import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 
-test('OpenFreeMap Liberty renders Karlsruhe and flies to Germersheim', async ({page}) => {
+test('OpenFreeMap Liberty on plugin defaults: fly Germersheim to Berlin without forced frames, jump back', async ({page}) => {
   test.skip(process.env.OPENFREEMAP_LIVE !== '1', 'Opt-in test contacts the public OpenFreeMap tile service.');
   test.setTimeout(360000);
   // For runners where only system HTTP clients can use the outbound proxy.
@@ -19,27 +19,28 @@ test('OpenFreeMap Liberty renders Karlsruhe and flies to Germersheim', async ({p
       }
     });
   }
-  await page.goto('/?style=live&maxWaitMs=45000');
+  // Plugin defaults: the demo passes no options unless the URL names them.
+  await page.goto('/?style=live');
   await page.waitForFunction(()=>document.querySelector('#status').textContent==='Ready.',null,{timeout:60000});
   const result=await page.evaluate(async()=>{
     const {controller}=await import('/demo/app.js');
     const summarize=()=> {
       const features=controller.map.queryRenderedFeatures();
-      return {total:features.length,symbols:features.filter(f=>f.layer.type==='symbol').length,center:controller.map.getCenter().toArray()};
+      return {symbols:features.filter(f=>f.layer.type==='symbol').length,center:controller.map.getCenter().toArray()};
     };
-    const jump=await controller.jumpTo({center:[8.4037,49.0069],zoom:13});
-    const karlsruhe=summarize();
-    const positions=[];
-    controller.addEventListener('flightprogress',e=>positions.push(e.detail.k));
-    const flight=await controller.flyTo({center:[8.37,49.19],zoom:12,duration:900});
-    return {jump,karlsruhe,flight,positions,germersheim:summarize()};
+    let holds=0;
+    controller.addEventListener('flighthold',()=>holds++);
+    const flight=await controller.flyTo({center:[13.405,52.52],zoom:11,duration:1600});
+    await controller.map.once('idle');
+    const berlin=summarize();
+    const jump=await controller.jumpTo({center:[8.37,49.19],zoom:12});
+    return {flight,holds,berlin,jump,germersheim:summarize()};
   });
   console.log('OpenFreeMap', JSON.stringify(result));
-  expect(result.jump.mode).toBe('jump');
   expect(result.flight.mode).toBe('flight');
-  expect(result.positions.length).toBeGreaterThan(10);
-  expect(result.positions.at(-1)).toBe(1);
-  expect(result.karlsruhe.symbols).toBeGreaterThan(0);
+  expect(result.flight.forcedAdvances).toBe(0);
+  expect(result.berlin.center[0]).toBeCloseTo(13.405,3);
+  expect(result.berlin.symbols).toBeGreaterThan(0);
+  expect(result.jump.mode).toBe('jump');
   expect(result.germersheim.symbols).toBeGreaterThan(0);
-  expect(result.germersheim.center[0]).toBeCloseTo(8.37);
 });

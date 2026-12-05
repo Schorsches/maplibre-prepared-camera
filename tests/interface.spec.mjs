@@ -67,3 +67,22 @@ test('removed 0.2.0 options are rejected instead of silently ignored', async ({p
   expect(errors[0]).toMatch(/^TypeError: .*flightWaitMs.*0\.3\.0/);
   expect(errors[1]).toMatch(/^TypeError: .*syncCameraDuringPlayback.*0\.3\.0/);
 });
+
+test('a MapLibre build older than 6.21 is refused with the reason', async ({page}) => {
+  await openFixture(page, 'delay=10');
+  const error = await page.evaluate(async () => {
+    const {PreparedCamera} = await import('/dist/index.js');
+    const {Map} = await import('/node_modules/maplibre-gl/dist/maplibre-gl.mjs');
+    const host = document.createElement('div');
+    host.style.cssText = 'position:absolute;width:100px;height:100px';
+    document.body.append(host);
+    const old = class extends Map { get version() { return '6.15.0'; } };
+    try {
+      new PreparedCamera(host, {createMap: c => new old({container: c, style: {version: 8, sources: {}, layers: []}})});
+      return 'accepted';
+    } catch (e) { return {name: e.name, message: e.message, left: host.childElementCount}; }
+  });
+  expect(error.name).toBe('RangeError');
+  expect(error.message).toMatch(/6\.21.*6\.15\.0/);
+  expect(error.left).toBe(0);
+});

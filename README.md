@@ -1,6 +1,6 @@
 # MapLibre Prepared Camera
 
-A TypeScript plugin for jumps and flights to a known destination in MapLibre GL JS 6.
+A TypeScript plugin for jumps and flights to a known destination in MapLibre GL JS 6.21 or a later 6.x release.
 
 - **Fly** runs MapLibre's own `flyTo` on the visible map, so markers, popups, controls and listeners keep working. A hidden probe traces the route, a short warm-up behind a frozen snapshot loads coarse tiles for the whole route, and a coverage gate slows the flight only where a pose would otherwise show background. Lower-detail tiles from coarser zoom levels may appear briefly; background holes don't. Motion typically starts within 1 s of the call.
 - **Jump** prepares the destination on a hidden map while the current view stays interactive, then reveals the fully rendered destination. The visible Map instance changes on a Jump.
@@ -23,7 +23,7 @@ Open [the demo](http://127.0.0.1:4177/). **Use delayed test tiles** switches to 
 The archive includes an installable npm tarball. MapLibre is a peer dependency. The plugin ships ESM and TypeScript declarations and has no additional runtime dependencies.
 
 ```sh
-npm install maplibre-gl@6.21.0 ./maplibre-prepared-camera-0.3.0.tgz
+npm install maplibre-gl@^6.21.0 ./maplibre-prepared-camera-0.3.0.tgz
 ```
 
 Give the host element a nonzero height and width. Return a fresh map from the factory and apply the supplied initial camera last. Configure the style, projection, bounds, credentials, controls and application layers consistently.
@@ -127,6 +127,7 @@ const detach = navigation.onActiveChange((map) => {
 
 ### Migration from 0.2.0
 
+- MapLibre GL JS 6.21 or later is required (older releases don't draw cached ancestors in place of a loading tile, so the coverage gate's promise wouldn't hold). An older map makes the constructor throw a `RangeError`.
 - Remove `flightWaitMs` and `syncCameraDuringPlayback`. Passing either now throws a `TypeError`.
 - Replace `preparationprogress` and `flightframe` listeners with `flightprogress` and `flighthold`.
 - A Fly no longer fires `activechange` and no longer replaces `navigation.map`; only a Jump does.
@@ -135,7 +136,7 @@ const detach = navigation.onActiveChange((map) => {
 
 ## How a Fly works
 
-1. **Probe.** A persistent hidden map with an empty style and the live map's size runs the same `flyTo` to read MapLibre's duration and to detect instant cases. It then steps through the arc and records each pose with the tiles that would cover it, per tiled source (vector and raster; not image, video, canvas or `raster-dem`).
+1. **Probe.** A persistent hidden map with an empty style and the live map's size runs the same `flyTo` to read MapLibre's duration and to detect instant cases. It then steps through the arc synchronously with `map.redraw()` and records each pose with the tiles that would cover it, per tiled source (vector and raster; not image, video, canvas or `raster-dem`).
 2. **Warm-up.** If any pose has neither its tiles nor an ancestor up to 10 levels coarser in memory, the plugin freezes a snapshot of the current view, moves the live camera to two levels above the route's apex zoom until every pose is covered, returns to the start and removes the snapshot.
 3. **Gated flight.** Native `flyTo` runs with an easing on a virtual clock. The clock advances only while every traced pose up to the next frame is covered, so a late tile slows the flight instead of showing background. The final traced pose is applied at the end, so a resize mid-flight doesn't shift the endpoint.
 
@@ -151,7 +152,7 @@ npm run mutation-guard
 OPENFREEMAP_LIVE=1 npm test
 ```
 
-The default suite uses synthetic local vector and raster tiles with controllable latency and no-store responses, samples every rendered frame for background holes, and takes screenshots during each flight. `npm run mutation-guard` checks that disabling the gate or the warm-up, hiding the snapshot, skipping the final pose or ignoring style changes makes the suite fail. The opt-in test contacts OpenFreeMap, runs a real jump and a real flight, and checks that symbols are rendered at both destinations. CHROMIUM_PATH selects an installed Chromium binary. OPENFREEMAP_CURL=1 routes the live test’s OpenFreeMap requests through the system curl client for environments that require a proxy. MAPLIBRE_DIST points the local server at another installed v6 distribution for compatibility testing.
+The default suite uses synthetic local vector and raster tiles with controllable latency and no-store responses, samples every rendered frame for background holes, and takes screenshots during each flight. `npm run mutation-guard` checks that disabling the gate or the warm-up, hiding the snapshot, skipping the final pose or ignoring style changes makes the suite fail. The opt-in test contacts OpenFreeMap, runs a real jump and a real flight, and checks that symbols are rendered at both destinations. CHROMIUM_PATH selects an installed Chromium binary. OPENFREEMAP_CURL=1 routes the live test’s OpenFreeMap requests through the system curl client for environments that require a proxy. MAPLIBRE_DIST points the local server at another installed v6 distribution for compatibility testing. `demo/bench.html` (or `node demo/export.mjs --bench` for a standalone page) measures real devices; see BENCHMARK.md.
 
 Build the npm archive with npm pack. Rebuild the standalone demo with npm run build followed by node demo/export.mjs.
 

@@ -57,6 +57,16 @@ export interface PreparedTransition {
 type Surface = {map: LibreMap; element: HTMLDivElement; coverage: Coverage};
 type Job = {controller: AbortController; stage?: Surface; flying: boolean; clean: (() => void)[]};
 const abortError = (reason: string) => new DOMException(reason, 'AbortError');
+/**
+ * The coverage gate counts tiles in MapLibre's out-of-view cache as placeholders. MapLibre draws them in
+ * place of a loading tile from 6.21.0 on; earlier 6.x releases would show background where the gate saw coverage.
+ */
+function requireSupportedVersion(map: LibreMap) {
+  const [major = 0, minor = 0] = String(map.version).split('.').map(Number);
+  if (major !== 6 || minor < 21)
+    throw new RangeError(`MapLibre Prepared Camera 0.3.0 needs MapLibre GL JS 6.21 or a later 6.x release; this map is ${map.version}.`);
+}
+
 const cameraChanged = (a: ReturnType<typeof readCamera>, b: ReturnType<typeof readCamera>) =>
   a.center.lng !== b.center.lng || a.center.lat !== b.center.lat || a.zoom !== b.zoom || a.bearing !== b.bearing ||
   a.pitch !== b.pitch || a.roll !== b.roll;
@@ -99,8 +109,16 @@ export class PreparedCamera extends EventTarget {
     this.#root = host.ownerDocument.createElement('div');
     this.#root.style.cssText = 'position:relative;width:100%;height:100%;isolation:isolate';
     host.append(this.#root);
-    try { this.#front = this.#surface(false); }
-    catch (error) { this.#root.remove(); throw error; }
+    let front: Surface | undefined;
+    try {
+      front = this.#surface(false);
+      requireSupportedVersion(front.map);
+    } catch (error) {
+      if (front) remove(front);
+      this.#root.remove();
+      throw error;
+    }
+    this.#front = front;
   }
 
   get map(): LibreMap { return this.#front.map; }
@@ -190,7 +208,7 @@ export class PreparedCamera extends EventTarget {
         signal.throwIfAborted();
         if (flightDuration === undefined) return this.#instant(job, request.camera, started, stopOriginWatch);
         const ease = easingFunction(originMap, request.camera);
-        const poses = await this.#probe.trace(originMap, request.camera, flightDuration, ease, signal, deadline);
+        const poses = await this.#probe.trace(originMap, request.camera, flightDuration, ease, signal);
         signal.throwIfAborted();
         return this.#gatedFlight(job, request.camera, flightDuration, ease, poses, started, stopOriginWatch);
       }

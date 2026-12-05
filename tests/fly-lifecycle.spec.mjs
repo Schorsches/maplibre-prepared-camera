@@ -24,15 +24,15 @@ test('a tap mid-flight stops the camera where it is', async ({page}) => {
   expect(r.now[0]).toBeGreaterThan(8.5); // not back at the origin (8.37)
 });
 
-for (const stage of ['measure', 'trace', 'warm-up', 'flight']) {
+for (const stage of ['measure', 'preparation', 'warm-up', 'flight']) {
   test(`aborting during ${stage} leaves nothing behind and never shows a warm-up pose`, async ({page}) => {
     await openFixture(page, 'delay=160');
     const r = await page.evaluate(async ([t, stage, leftovers]) => {
       const c = new AbortController(), m = camera.map;
       const origin = m.getCenter().toArray();
       if (stage === 'measure') queueMicrotask(() => c.abort());
-      // The probe exists from the first flight on; abort once it has started stepping.
-      if (stage === 'trace') { const n = {v: 0}; const probe = () => document.querySelector('.prepared-camera-probe');
+      // The trace is synchronous; abort a few frames after the probe exists, between measuring and the flight.
+      if (stage === 'preparation') { const n = {v: 0}; const probe = () => document.querySelector('.prepared-camera-probe');
         const tick = () => { if (c.signal.aborted) return; if (probe() && ++n.v > 4) c.abort(); else requestAnimationFrame(tick); };
         requestAnimationFrame(tick); }
       if (stage === 'warm-up') new MutationObserver((_, o) => { if (document.querySelector('.prepared-camera-snapshot')) { o.disconnect(); setTimeout(() => c.abort(), 30); } })

@@ -12,14 +12,20 @@ for(const name of ['readiness','flight','probe','coverage','warmup','gated','ind
   imports['prepared/'+name]=dataModule(code);
 }
 imports['maplibre-gl']=cdn+'maplibre-gl.mjs';
-let app=(await read('demo/app.js')).replace("'/node_modules/maplibre-gl/dist/maplibre-gl.mjs'","'maplibre-gl'")
+// node demo/export.mjs [out.html]          the OpenFreeMap demo
+// node demo/export.mjs --bench [out.html]  the device benchmark
+const bench = process.argv[2] === '--bench';
+const args = process.argv.slice(bench ? 3 : 2);
+const page = bench ? 'bench' : 'app', shell = bench ? 'demo/bench.html' : 'demo/index.html';
+let app=(await read('demo/'+page+'.js')).replace("'/node_modules/maplibre-gl/dist/maplibre-gl.mjs'","'maplibre-gl'")
   .replace("'/dist/index.js'","'prepared/index'")
   .replace("const live = query.get('style') !== 'fixture';","const live = true;");
 const css=await read('demo/style.css');
-const html=(await read('demo/index.html'))
+let html=(await read(shell))
   .replace('/node_modules/maplibre-gl/dist/maplibre-gl.css',cdn+'maplibre-gl.css')
   .replace('<link rel="stylesheet" href="/demo/style.css">','<style>'+css+'</style>')
   .replace('<a id="switch"', '<a hidden id="switch"')
-  .replace('<script type="module" src="/demo/app.js"></script>',()=>
+  .replace('<option value="fixture">Local test tiles</option>', '')
+  .replace('<script type="module" src="/demo/'+page+'.js"></script>',()=>
     '<script type="importmap">'+JSON.stringify({imports})+'</script>\n<script type="module">'+app+'</script>');
-await writeFile(process.argv[2] ?? 'OpenFreeMap-Camera-Demo.html',html);
+await writeFile(args[0] ?? (bench ? 'Prepared-Camera-Benchmark.html' : 'OpenFreeMap-Camera-Demo.html'),html);

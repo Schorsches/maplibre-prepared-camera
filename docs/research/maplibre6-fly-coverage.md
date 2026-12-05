@@ -21,6 +21,7 @@ Source: the installed `maplibre-gl@6.21.0` build, `node_modules/maplibre-gl/dist
 
 - For each ideal tile without data, MapLibre first retains loaded descendants down to `maxOverzooming = 3` levels (`dev:42801-42825`). It then walks up to `maxUnderzooming = 10` levels of ancestors, down to the source's `minzoom` (`dev:43002-43016`).
 - An ancestor counts only if it is in view, was requested, or is in the out-of-view cache (`dev:43010`). Tiles whose bytes sit only in a network or protocol cache are not used as placeholders.
+- **Version note (checked later in the minified builds):** the out-of-view-cache clause (`|| this._outOfViewCache.has(a)`) is new in 6.21.0. In 6.0.0 to 6.20.0 a cached ancestor is pulled in only when the ideal tile has already finished loading, so tiles warmed into the cache don't serve as placeholders there. A 6.15.0 run of the gated flight showed holes in 56 of 113 frames.
 - **No-holes condition for a pose** (conservative, ignoring descendants): for every ideal tile `t` of every tiled source, `t` or one of its ancestors (`t.scaledTo(z)` for `z` from `t.overscaledZ-1` down to `max(zoom-10, minzoom)`) has a `Tile` in the map's memory with `hasData()`.
 
 ## 4. Camera scheduler
@@ -58,5 +59,6 @@ Not re-read in this pass, because the research agent stopped before fetching it.
 
 ## Unverified / version differences
 
-- 6.0.0 to 6.15.0: whether `coveringTiles` was public, and the scheduler's shape, weren't re-checked. The plugin must test against each supported version (the existing `MAPLIBRE_DIST` switch).
+- 6.0.0 to 6.20.0 lack the cached-ancestor rule above, so 0.3.0 requires 6.21.0.
+- `Map.redraw()` (public in 6.0.0, 6.15.0 and 6.21.0) runs the render task queue synchronously, which advances a running camera animation by one easing call. The probe uses it to trace a whole route in one task.
 - Terrain (`raster-dem`) coverage and `calculateTileZoom` on pitched maps aren't covered by the gate predicate yet.
