@@ -1,6 +1,6 @@
 # Prepared Camera measurements
 
-The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.4.0 on 6 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
+The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.4.0 (including the warm-run fix) on 6 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
 
 ## CI: local fixture, cold cache
 
@@ -23,16 +23,18 @@ Stretch is visible motion time divided by the requested duration. "Click to firs
 
 | Route | Run | Click to motion | Duration | Stretch | Held | Forced | Frames | Missed | Peak JS heap |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| short | cold | 429 ms | 1761 ms | 0.99 | 0 | 0 | 106 | 0 | 10.6 MiB |
-| short | warm | 66 ms | 1761 ms | 1.00 | 0 | 0 | 106 | 1 | 11.4 MiB |
-| medium | cold | 400 ms | 4465 ms | 1.00 | 0 | 0 | 268 | 1 | 17.7 MiB |
-| medium | warm | 67 ms | 4439 ms | 1.01 | 0 | 0 | 266 | 2 | 18.6 MiB |
-| long | cold | 477 ms | 5377 ms | 1.00 | 0 | 0 | 323 | 1 | 27.0 MiB |
-| long | warm | 67 ms | 5377 ms | 1.01 | 0 | 0 | 322 | 1 | 28.4 MiB |
-| pitched | cold | 416 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 32.0 MiB |
-| pitched | warm | 367 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 34.9 MiB |
-| globe | cold | 636 ms | 6862 ms | 1.00 | 0 | 0 | 406 | 3 | 35.4 MiB |
-| globe | warm | 481 ms | 6862 ms | 1.00 | 0 | 0 | 409 | 1 | 37.7 MiB |
+| short | cold | 365 ms | 1761 ms | 0.99 | 0 | 0 | 106 | 0 | 10.5 MiB |
+| short | warm | 150 ms | 1761 ms | 1.00 | 0 | 0 | 107 | 0 | 11.5 MiB |
+| medium | cold | 416 ms | 4465 ms | 1.00 | 0 | 0 | 268 | 1 | 17.7 MiB |
+| medium | warm | 200 ms | 4465 ms | 1.00 | 0 | 0 | 268 | 1 | 18.6 MiB |
+| long | cold | 483 ms | 5377 ms | 1.00 | 0 | 0 | 322 | 1 | 26.7 MiB |
+| long | warm | 233 ms | 5409 ms | 1.00 | 0 | 0 | 325 | 2 | 28.6 MiB |
+| pitched | cold | 433 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 2 | 29.7 MiB |
+| pitched | warm | 383 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 34.1 MiB |
+| globe | cold | 465 ms | 6914 ms | 1.00 | 0 | 0 | 415 | 1 | 36.2 MiB |
+| globe | warm | 399 ms | 6862 ms | 1.00 | 0 | 0 | 412 | 1 | 36.5 MiB |
+
+**Warm runs re-touch cached coverage.** Before this change a warm run skipped the warm-up whenever every pose was covered at the start (about 66 ms to motion). The coarse tiles providing that coverage sit at the old end of MapLibre's out-of-view cache (30 tiles at 720 x 540), so in about 1 of 10 runs the flight's own tiles evicted one before the camera got there, and the `long` warm row held the full 2000 ms and forced 14 to 18 frames. The warm-up now also visits coverage that rests on tiles outside the start view. 25 consecutive benchmark runs afterwards: no hold and no forced frame on any route, `long` warm at 167 to 233 ms to motion. `tests/gated-fly.spec.mjs` reproduces the old stall deterministically with `maxTileCacheSize: 20`.
 
 The heap figure is `performance.memory` (Chromium only) and grows across routes because the page runs them in sequence; it excludes GPU memory.
 

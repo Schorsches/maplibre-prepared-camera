@@ -1,5 +1,5 @@
 import {test, expect} from '@playwright/test';
-import {openFixture, audit} from './helpers/audit.mjs';
+import {openFixture, openAppMap, audit} from './helpers/audit.mjs';
 
 const berlin = {center: [13.405, 52.52], zoom: 11};
 
@@ -88,4 +88,22 @@ test('an unreachable tile source holds the flight boundedly and reports it', asy
   expect(r.lng).toBeCloseTo(berlin.center[0], 3);
   expect(r.result.heldMs).toBeLessThan(400 + 100);
   expect(r.ms).toBeLessThan(800 + 400 + 3000);
+});
+
+test("a warm repeat of a long flight stays covered when MapLibre's cache is small", async ({page}) => {
+  test.setTimeout(90000);
+  await openAppMap(page, {delay: 160, extra: {maxTileCacheSize: Number(process.env.SMALL_CACHE ?? 20)}});
+  const r = await page.evaluate(async () => {
+    const start = {center: [8.37, 49.19], zoom: 10}, rome = {center: [12.4964, 41.9028], zoom: 12};
+    const cold = await map.flyToPC(rome);
+    map.jumpTo(start);
+    await new Promise(r => map.loaded() && map.areTilesLoaded() ? r() : map.once('idle', r));
+    const warm = await map.flyToPC(rome);
+    return {cold: [cold.forcedAdvances, Math.round(cold.heldMs)], warm: [warm.forcedAdvances, Math.round(warm.heldMs)], warmClick: Math.round(warm.clickToMotionMs)};
+  });
+  console.log('small cache', JSON.stringify(r));
+  expect(r.warm[0]).toBe(0);
+  expect(r.warm[1]).toBeLessThan(300);
+  expect(r.cold[0]).toBe(0);
+  expect(r.warmClick).toBeLessThan(1000);
 });

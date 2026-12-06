@@ -2,7 +2,7 @@ import type {Map as LibreMap} from 'maplibre-gl';
 import {observe, TransitionTimeout} from './readiness.js';
 import {readCamera} from './flight.js';
 import type {Coverage} from './coverage.js';
-import type {Pose} from './probe.js';
+import {drawnLayers, type Pose, type Probe} from './probe.js';
 import {freeze} from './snapshot.js';
 
 /** How many zoom levels below the route's lowest zoom the warm-up loads. */
@@ -46,20 +46,49 @@ function silence(live: LibreMap) {
   return () => { if (own) Object.defineProperty(live, 'fire', own); else delete (live as unknown as Record<string, unknown>).fire; };
 }
 
-export function uncovered(coverage: Coverage, poses: readonly Pose[]) {
-  return poses.some(pose => pose.tiles.some(({sourceId, minzoom, ids}) => ids.some(id => !coverage.covered(sourceId, id, minzoom))));
-}
-
 /**
  * Loads coarse tiles for the whole route into the visible map's memory, behind a frozen
  * snapshot of the current view, so every pose has an ancestor MapLibre can draw instead of
  * background. The camera is back at its starting pose before the snapshot is removed,
  * also when the warm-up is aborted.
+ *
+ * Coverage that rests on tiles outside the start view is stale: those tiles sit in MapLibre's
+ * out-of-view cache, an LRU in which only adding a tile counts as use, so the flight's own new
+ * tiles can evict them before the camera gets there (and nothing would request them again).
+ * Visiting their warm view re-adds them at the fresh end of the cache, as on a first flight.
  */
-export async function warmUp(live: LibreMap, coverage: Coverage, poses: readonly Pose[], signal: AbortSignal, deadline: number,
-  eventData: object = {}) {
+export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, poses: readonly Pose[], signal: AbortSignal,
+  deadline: number, eventData: object = {}) {
   const tag = {...eventData, preparedCamera: WARMUP};
-  if (!uncovered(coverage, poses)) return {views: 0};
+  // Tile keys per source that are on screen or were just re-added to the cache.
+  const fresh = new Map<string, Set<string>>();
+  // Per pose, the sources whose coverage is missing or stale; recomputed after each touch.
+  const known = new Map<Pose, string[]>();
+  // Poses whose warm view cannot refresh them (it draws none of their stale sources): no point in another visit.
+  const settled = new Set<Pose>();
+  const touch = (tiles: Pose['tiles']) => {
+    for (const {sourceId, ids} of tiles) {
+      let keys = fresh.get(sourceId);
+      if (!keys) fresh.set(sourceId, keys = new Set());
+      for (const id of ids) keys.add(id.key);
+    }
+    known.clear();
+  };
+  const staleSources = (pose: Pose) => {
+    let sources = known.get(pose);
+    if (!sources) {
+      sources = pose.tiles.filter(({sourceId, minzoom, ids}) => {
+        const keys = fresh.get(sourceId);
+        return ids.some(id => !coverage.coveredBy(sourceId, id, minzoom, key => keys?.has(key) ?? false));
+      }).map(({sourceId}) => sourceId);
+      known.set(pose, sources);
+    }
+    return sources;
+  };
+  const pending = (pose: Pose) => !settled.has(pose) && staleSources(pose).length > 0;
+  // The start view's tiles are on screen, so MapLibre keeps them.
+  touch(poses[0]!.tiles);
+  if (!poses.some(pending)) return {views: 0};
   const origin = readCamera(live);
   const snapshot = await freeze(live, signal, deadline);
   const settle = (end: number) => observe(signal, end, done => {
@@ -71,16 +100,23 @@ export async function warmUp(live: LibreMap, coverage: Coverage, poses: readonly
   const base = Math.max(0, apex.camera.zoom - WARM_LEVELS);
   const returnBudget = Math.max(0, deadline - performance.now());
   let views = 0;
+  const layers = drawnLayers(live);
   const restore = silence(live);
   try {
     for (const pose of poses) {
-      if (!uncovered(coverage, poses)) break;
-      if (!uncovered(coverage, [pose])) continue;
+      if (!poses.some(pending)) break;
+      if (!pending(pose)) continue;
       // Deep poses far below the apex get their own, finer warm view so an ancestor stays within reach.
-      live.jumpTo({...pose.camera, zoom: Math.max(base, pose.camera.zoom - REACH), elevation: undefined}, tag);
+      const view = {...pose.camera, zoom: Math.max(base, pose.camera.zoom - REACH), elevation: undefined};
+      const tiles = probe.tilesAt(live, view, layers), needed = staleSources(pose);
+      // Below a layer's minzoom the warm view loads nothing for that source; a first flight couldn't warm it either.
+      if (!tiles.some(({sourceId, ids}) => ids.length > 0 && needed.includes(sourceId))) { settled.add(pose); continue; }
+      live.jumpTo(view, tag);
       views++;
       try { await settle(deadline); }
       catch (error) { if (error instanceof TransitionTimeout) break; throw error; }
+      touch(tiles);
+      if (pending(pose)) settled.add(pose);
     }
   } finally {
     live.jumpTo({...origin}, tag);

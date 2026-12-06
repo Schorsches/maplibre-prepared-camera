@@ -1,4 +1,4 @@
-import type {FlyToOptions, Map as LibreMap, OverscaledTileID} from 'maplibre-gl';
+import type {FlyToOptions, JumpToOptions, Map as LibreMap, OverscaledTileID} from 'maplibre-gl';
 import {observe, styleReady} from './readiness.js';
 import {readCamera} from './flight.js';
 
@@ -89,6 +89,14 @@ export class Probe {
     return poses;
   }
 
+  /** The ideal tiles of the live style at an arbitrary camera, as the live map would request them there. */
+  tilesAt(live: LibreMap, camera: JumpToOptions, layers: readonly DrawnLayer[]): Pose['tiles'] {
+    this.#sync(live);
+    const before = readCamera(this.map);
+    this.map.jumpTo(camera);
+    try { return idealTiles(this.map, live, layers); } finally { this.map.jumpTo(before); }
+  }
+
   /** Clamping and projection change a flight's path and duration, so the probe follows the live map's. */
   #sync(live: LibreMap) {
     const p = this.map, l = limits(live);
@@ -112,10 +120,10 @@ function limits(live: LibreMap) {
     maxBounds: live.getMaxBounds(), renderWorldCopies: live.getRenderWorldCopies()};
 }
 
-type DrawnLayer = {source: string; minzoom: number; maxzoom: number};
+export type DrawnLayer = {source: string; minzoom: number; maxzoom: number};
 
 /** Layers that draw from a source, read once per trace (getStyle() copies the whole style). */
-function drawnLayers(live: LibreMap): DrawnLayer[] {
+export function drawnLayers(live: LibreMap): DrawnLayer[] {
   const out: DrawnLayer[] = [];
   for (const layer of live.getStyle().layers) {
     if (!('source' in layer) || typeof layer.source !== 'string') continue;

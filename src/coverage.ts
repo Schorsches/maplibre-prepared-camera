@@ -32,11 +32,18 @@ export class Coverage {
   }
 
   covered(sourceId: string, id: OverscaledTileID, minzoom: number): boolean {
+    return this.coveredBy(sourceId, id, minzoom);
+  }
+
+  /** As covered(), counting only tiles whose key passes accept. */
+  coveredBy(sourceId: string, id: OverscaledTileID, minzoom: number, accept: (key: string) => boolean = () => true): boolean {
     const tiles = this.#tiles.get(sourceId);
     if (!tiles) return false;
-    if (tiles.get(id.key)?.hasData()) return true;
-    for (let z = id.overscaledZ - 1; z >= Math.max(id.overscaledZ - MAX_UNDERZOOMING, minzoom); z--)
-      if (tiles.get(id.scaledTo(z).key)?.hasData()) return true;
+    if (tiles.get(id.key)?.hasData() && accept(id.key)) return true;
+    for (let z = id.overscaledZ - 1; z >= Math.max(id.overscaledZ - MAX_UNDERZOOMING, minzoom); z--) {
+      const key = id.scaledTo(z).key;
+      if (tiles.get(key)?.hasData() && accept(key)) return true;
+    }
     return false;
   }
 
