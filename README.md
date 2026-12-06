@@ -1,115 +1,119 @@
 # MapLibre Prepared Camera
 
-A TypeScript plugin for jumps and flights to a known destination in MapLibre GL JS 6.21 or a later 6.x release.
+Gap-free camera moves for MapLibre GL JS 6.21 or a later 6.x release, added to an existing map with one line.
 
-- **Fly** runs MapLibre's own `flyTo` on the visible map, so markers, popups, controls and listeners keep working. A hidden probe traces the route, a short warm-up behind a frozen snapshot loads coarse tiles for the whole route, and a coverage gate slows the flight only where a pose would otherwise show background. Lower-detail tiles from coarser zoom levels may appear briefly; background holes don't. Motion typically starts within 1 s of the call.
-- **Jump** prepares the destination on a hidden map while the current view stays interactive, then reveals the fully rendered destination. The visible Map instance changes on a Jump.
+```ts
+import {preparedCamera} from 'maplibre-prepared-camera';
+preparedCamera(map); // map.flyTo and map.fitBounds now fly without background holes
+```
 
-## Try it with OpenFreeMap
+- **Fly.** Your existing `map.flyTo(...)` and `map.fitBounds(...)` calls keep their signature and their return value. A hidden probe traces the route, a short warm-up behind a frozen snapshot loads coarse tiles for the whole route, and a coverage gate slows MapLibre's own `flyTo` only where a pose would otherwise show background. Lower-detail tiles from coarser zoom levels may appear briefly; background holes don't. Motion typically starts within 1 s of the call.
+- **Jump.** `map.jumpToPC(...)` freezes the current view, jumps the same map behind the snapshot and reveals the destination once it's fully rendered. The Map object, markers, popups, controls and listeners stay as they are.
 
-Open the supplied **OpenFreeMap-Camera-Demo.html** in a WebGL2-capable browser with internet access. Select **Native** or **Prepared**, choose Berlin or Brussels, and use **Jump** or **Fly**. The first map opens around Germersheim. **Prepare flight** traces the route before you press **Fly**. The standalone page loads MapLibre 6.21.0 from jsDelivr and map resources from OpenFreeMap.
+## Try it
 
-For a local comparison, use Node.js 22 or newer and run the following from the source directory.
+Open **Prepared-Camera-Demo.html** in a WebGL2-capable browser, from any static web host or straight from disk. It loads MapLibre 6.21.0 from jsDelivr; the plugin is inlined.
+
+- **Tiles:** OpenFreeMap (online), or **Offline slow tiles** generated in the browser with an adjustable delay per tile. Offline tiles need no tile server, and their magenta background makes missing coverage visible.
+- **Camera:** Prepared or Native, to compare the same moves with and without the plugin.
+- **Fly**, **Jump**, **Fit Upper Rhine** (a plain `map.fitBounds` call) and **Prepare flight**. With offline tiles, the status line counts the frames that showed holes.
+
+Rebuild the page with `npm run build && node demo/export.mjs`. For local development, use Node.js 22 or newer:
 
 ```sh
 npm ci
 npm run demo
 ```
 
-Open [the demo](http://127.0.0.1:4177/). **Use delayed test tiles** switches to an offline, deterministic tile source. Magenta makes missing coverage visible, and the status line reports time to motion, stretch and held time after each flight. Use separate page loads when comparing cold runs. Example [raster test with 220 ms delay](http://127.0.0.1:4177/?style=fixture&type=raster&delay=220).
+Open [the demo](http://127.0.0.1:4177/). The local server adds **Local test tiles**, served with a delay ([raster, 220 ms](http://127.0.0.1:4177/?style=fixture&type=raster&delay=220)).
 
-## Install in an application
+## Install
 
-The archive includes an installable npm tarball. MapLibre is a peer dependency. The plugin ships ESM and TypeScript declarations and has no additional runtime dependencies.
+The archive includes an installable npm tarball. MapLibre is a peer dependency. The plugin ships ESM and TypeScript declarations and has no other runtime dependencies.
 
 ```sh
-npm install maplibre-gl@^6.21.0 ./maplibre-prepared-camera-0.3.0.tgz
+npm install maplibre-gl@^6.21.0 ./maplibre-prepared-camera-0.4.0.tgz
 ```
 
-Give the host element a nonzero height and width. Return a fresh map from the factory and apply the supplied initial camera last. Configure the style, projection, bounds, credentials, controls and application layers consistently.
+## Use it
 
 ```ts
 import {Map} from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
-import {PreparedCamera} from 'maplibre-prepared-camera';
+import {preparedCamera} from 'maplibre-prepared-camera';
 
-const navigation = new PreparedCamera(document.querySelector<HTMLElement>('#map')!, {
-  createMap: (container, initialCamera) => new Map({
-    container,
-    style: 'https://tiles.openfreemap.org/styles/liberty',
-    center: [8.37, 49.19],
-    zoom: 10,
-    ...initialCamera
-  })
-});
+const map = new Map({container: 'map', style: 'https://tiles.openfreemap.org/styles/liberty', center: [8.37, 49.19], zoom: 10});
+const camera = preparedCamera(map);
 
-await navigation.jumpTo({center: [8.4037, 49.0069], zoom: 13});
-await navigation.flyTo({center: [8.37, 49.19], zoom: 12, duration: 1200});
+map.flyTo({center: [13.405, 52.52], zoom: 11});            // unchanged app code, now prepared
+map.fitBounds([[7.5, 47.6], [8.7, 50.1]], {padding: 40});   // prepared too
+
+const result = await map.flyToPC({center: [4.352, 50.847], zoom: 13}); // same options, resolves with metrics
+await map.jumpToPC({center: [8.4037, 49.0069], zoom: 13});              // snapshot jump
 ```
+
+**What changes on the map.**
+
+| Method | With the plugin |
+| --- | --- |
+| `map.flyTo(options, eventData?)` | Prepared flight. Returns the map synchronously, like MapLibre. An interrupted flight doesn't throw (neither does MapLibre's); other failures fire the map's `error` event. |
+| `map.fitBounds(bounds, options?, eventData?)` | Prepared flight to the fitted camera. `linear: true` stays native. |
+| `map.flyToPC(options, eventData?)` | Same options as `flyTo`. Returns a promise of the [result](#policy-and-failure-behavior). Rejects with `AbortError` when interrupted. |
+| `map.jumpToPC(options, eventData?)` | Same options as `jumpTo`. Resolves when the destination is rendered. |
+| `map.jumpTo`, `setCenter`, `setZoom`, `easeTo`, hash sync | Untouched. MapLibre calls `jumpTo` synchronously from its own setters, so it stays native. |
+
+**Extra options** on `flyTo`, `fitBounds`, `flyToPC` and `jumpToPC`: `prepared: false` runs MapLibre's native method for that one call; `maxHoldMs` overrides the plugin option for one flight.
+
+**TypeScript.** Importing the plugin adds `flyToPC` and `jumpToPC` to MapLibre's `Map` type.
+
+**Keep the native `flyTo`.** `preparedCamera(map, {override: false})` adds only `flyToPC` and `jumpToPC`. `camera.uninstall()` restores the original methods; removing the map does this too.
+
+### Events and event data
+
+Movement events keep their usual order, and your `eventData` arrives on every one of them, plus `preparedCamera: 'flight'` or `'jump'`. The warm-up moves are hidden from listeners entirely, so URL sync, analytics and `map.once('moveend')` see only the real flight.
+
+```ts
+map.flyTo({center, zoom}, {source: 'search'});
+map.on('moveend', (e) => { if (e.source === 'search') track(e); });
+```
+
+The controller fires `flightprogress {k}` on every flight frame and `flighthold {heldMs, forced}` when a hold ends (values in `event.detail`).
 
 ### Prepare a search result before selection
 
-Start preparing when a result becomes likely, for example after keyboard focus settles. Play the handle when the user confirms the result. For a Fly, `prepare` measures the native duration and traces the route; the warm-up and the flight itself run on `play()`, because they move the visible camera. A new request supersedes the old one. Supply an AbortSignal if the search UI has its own lifecycle.
+Start preparing when a result becomes likely, for example after keyboard focus settles. Play the handle when the user confirms. For a Fly, `prepare` measures the native duration and traces the route; the warm-up and the flight run on `play()`, because they move the visible camera. A new request supersedes the old one.
 
 ```ts
 const intent = new AbortController();
-const pending = navigation.prepare({
-  kind: 'fly',
-  camera: {center: [4.352, 50.847], zoom: 13, duration: 1400}
-}, intent.signal);
+const pending = camera.prepare({kind: 'fly', camera: {center: [4.352, 50.847], zoom: 13, duration: 1400}}, intent.signal);
 
 // On selection
-const prepared = await pending;
-const {mode, clickToMotionMs, stretch, heldMs, forcedAdvances} = await prepared.play();
+const {mode, clickToMotionMs, stretch, heldMs, forcedAdvances} = await (await pending).play();
 ```
 
-Handle rejected preparation promises when starting work in the background. Aborting the signal, calling the handle’s cancel method, or calling navigation.cancel() releases speculative work. A held handle expires after holdMs. Repeated play calls on one handle share a promise. Use navigation.destroy() when unmounting.
-
-### Map identity and application state
-
-**A Fly keeps the Map instance.** It emits MapLibre's normal movement events. Warm-up moves happen behind a snapshot and carry `{preparedCamera: 'warmup'}` as event data, so URL sync and analytics can skip them:
-
-```ts
-map.on('moveend', (e) => { if (e.preparedCamera !== 'warmup') updateUrlFrom(map.getCenter(), map.getZoom()); });
-```
-
-**A Jump replaces the Map instance.** A hidden renderer needs a second WebGL context, worker-side state and tile memory during preparation, and an idle controller owns one map again. Read the active map from `navigation.map` and rebind on `activechange`, which fires only for Jump.
-
-Use the factory for style configuration, runtime images, custom layers, sources, markers and controls that each map should have. Keep their authoritative data in the application. MapLibre's built-in hash option in the factory would let a hidden Jump stage update the visible URL, so leave it disabled.
-
-```ts
-function bindActive(map: Map) {
-  const sub = map.on('moveend', (e) => { if (e.preparedCamera !== 'warmup') updateUrlFrom(map.getCenter(), map.getZoom()); });
-  return () => sub.unsubscribe();
-}
-let unbind = bindActive(navigation.map);
-const detach = navigation.onActiveChange((map) => {
-  unbind();
-  unbind = bindActive(map);
-  updateUrlFrom(map.getCenter(), map.getZoom());
-});
-// On unmount: detach(); unbind(); navigation.destroy();
-```
+Handle rejected preparation promises when starting work in the background. Aborting the signal, the handle's `cancel()` or `camera.cancel()` releases speculative work. A held handle expires after `holdMs`. Repeated `play()` calls on one handle share a promise.
 
 ### Interruption
 
-- Touch, scroll, keyboard input or any other camera call ends a Fly where it is; the promise rejects with an `AbortError` and the new motion continues untouched.
+- Touch, scroll, keyboard input or any other camera call ends a Fly where it is; `flyToPC` rejects with an `AbortError` and the new motion continues untouched.
 - A second Fly started mid-flight continues from the live camera.
-- `cancel()`, an `AbortSignal` or `destroy()` stops a Fly at any stage. Aborting during the warm-up restores the original view before the snapshot is removed.
+- `cancel()`, an `AbortSignal` or `uninstall()` stops a Fly at any stage. Aborting during the warm-up restores the original view before the snapshot is removed.
 - A style change aborts a Fly at its current pose.
 - A transition started from the flight's final `moveend` doesn't cancel the finished one.
+- During a Jump, the frozen view is on top and takes pointer input. A tap, scroll or key press, `cancel()`, a timeout (`maxWaitMs`), a lost graphics context or a failed destination tile puts the original view back behind the snapshot before it is removed, so a half-loaded destination is never shown. The promise rejects with `AbortError`, `TimeoutError` or `Error`. An app camera call during the Jump wins without a restore. The map container carries `aria-busy="true"` while a Jump is pending.
 
 ## Policy and failure behavior
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| maxWaitMs | 5000 | Deadline for Jump readiness and handoff, and for the Fly warm-up. A warm-up that runs out of time flies anyway; the gate then holds within `maxHoldMs` and reports forced frames. |
+| override | true | Replace `map.flyTo` and `map.fitBounds`. `false` adds only `flyToPC` and `jumpToPC`. |
+| maxWaitMs | 5000 | Deadline for a Jump to render, and for the Fly warm-up. A warm-up that runs out of time flies anyway; the gate then holds within `maxHoldMs` and reports forced frames. |
 | maxHoldMs | 2000 | Total time one Fly may wait for coverage. Once spent, the flight continues natively and counts the frames in `forcedAdvances`. |
 | holdMs | 10000 | Lifetime of a prepared handle before playback. |
 | readiness | idle | Jump: wait for a fresh MapLibre idle event, including fade and placement. Select render for continuously repainting styles. |
 | acceptFrame(map, view) | omitted | Jump: optional synchronous content check at the destination (`view` is `'destination'`). |
 
-**Result.** `play()`, `flyTo()` and `jumpTo()` resolve to:
+**Result.** `play()`, `map.flyToPC()` and `map.jumpToPC()` resolve to:
 
 | Field | Meaning |
 | --- | --- |
@@ -122,16 +126,20 @@ const detach = navigation.onActiveChange((map) => {
 | samplesReady | Traced poses for a flight; 0 otherwise. |
 | preparationMs | Time spent in `prepare`. |
 
-**Events** (values in `event.detail`): `flightprogress {k}` on every flight frame, `flighthold {heldMs, forced}` when a hold ends, and `activechange {map, previous}` after a Jump.
-
 **Reduced motion.** Fly behaves exactly like MapLibre's `flyTo` under the same settings, including the `reduceMotion` map option and the operating-system preference.
+
+### Migration from 0.3.0
+
+- Create the map yourself and call `preparedCamera(map)`. Replace `navigation.flyTo(...)` with `map.flyTo(...)` (or `map.flyToPC(...)` where you await the result) and `navigation.jumpTo(...)` with `map.jumpToPC(...)`. Replace `destroy()` with `camera.uninstall()` and `map.remove()`.
+- A Jump no longer replaces the Map. Drop `onActiveChange` and `activechange` rebinding; markers, controls, listeners and MapLibre's `hash` option now just work.
+- Warm-up movement events are no longer delivered, so `e.preparedCamera !== 'warmup'` filters can go. The flight's own events carry `preparedCamera: 'flight'`.
+- `new PreparedCamera(host, {createMap})` still works for this release as a deprecated wrapper. It doesn't replace `map.flyTo`, and its `map` never changes.
 
 ### Migration from 0.2.0
 
-- MapLibre GL JS 6.21 or later is required (older releases don't draw cached ancestors in place of a loading tile, so the coverage gate's promise wouldn't hold). An older map makes the constructor throw a `RangeError`.
+- MapLibre GL JS 6.21 or later is required (older releases don't draw cached ancestors in place of a loading tile, so the coverage gate's promise wouldn't hold). An older map makes `preparedCamera` throw a `RangeError`.
 - Remove `flightWaitMs` and `syncCameraDuringPlayback`. Passing either now throws a `TypeError`.
 - Replace `preparationprogress` and `flightframe` listeners with `flightprogress` and `flighthold`.
-- A Fly no longer fires `activechange` and no longer replaces `navigation.map`; only a Jump does.
 - `acceptFrame` runs only for a Jump destination.
 - The PNG frame recording, its 64 MiB budget and the canvas-only demo mode are gone.
 
@@ -153,9 +161,9 @@ npm run mutation-guard
 OPENFREEMAP_LIVE=1 npm test
 ```
 
-The default suite uses synthetic local vector and raster tiles with controllable latency and no-store responses, samples every rendered frame for background holes, and takes screenshots during each flight. `npm run mutation-guard` checks that disabling the gate or the warm-up, hiding the snapshot, skipping the final pose or ignoring style changes makes the suite fail. The opt-in test contacts OpenFreeMap, runs a real jump and a real flight, and checks that symbols are rendered at both destinations. CHROMIUM_PATH selects an installed Chromium binary. OPENFREEMAP_CURL=1 routes the live test’s OpenFreeMap requests through the system curl client for environments that require a proxy. MAPLIBRE_DIST points the local server at another installed v6 distribution for compatibility testing. `demo/bench.html` (or `node demo/export.mjs --bench` for a standalone page) measures real devices; see BENCHMARK.md.
+The default suite uses synthetic local vector and raster tiles with controllable latency and no-store responses, samples every rendered frame for background holes, and takes screenshots during each flight. `npm run mutation-guard` checks that breaking any guarded behaviour (the gate, the warm-up and its silence, the snapshot, the final pose, style changes, the `flyTo` and `fitBounds` overrides, event data, the Jump restore and failure handling) makes the suite fail. The opt-in test contacts OpenFreeMap, runs a real jump and a real flight, and checks that symbols are rendered at both destinations. CHROMIUM_PATH selects an installed Chromium binary. OPENFREEMAP_CURL=1 routes the live test’s OpenFreeMap requests through the system curl client for environments that require a proxy. MAPLIBRE_DIST points the local server at another installed v6 distribution for compatibility testing. `demo/bench.html` (or `node demo/export.mjs --bench` for a standalone page) measures real devices; see BENCHMARK.md.
 
-Build the npm archive with npm pack. Rebuild the standalone demo with npm run build followed by node demo/export.mjs.
+Build the npm archive with npm pack. Rebuild the standalone demo with `npm run build` followed by `node demo/export.mjs`.
 
 ## References
 
