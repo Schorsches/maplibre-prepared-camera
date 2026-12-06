@@ -398,7 +398,7 @@ export class PreparedCameraController extends EventTarget {
       map.on('movestart', interrupted);
       map.on('style.load', restyled);
       job.clean.push(() => { map.off('movestart', interrupted); map.off('style.load', restyled); });
-      await warmUp(map, this.#coverage, poses, signal, performance.now() + this.#options.maxWaitMs, eventData);
+      await warmUp(map, this.#coverage, this.#probe!, poses, signal, performance.now() + this.#options.maxWaitMs, eventData);
       const flight = await flyGated(map, camera, duration, poses, this.#coverage, ease, {maxHoldMs, signal,
         eventData: {...eventData, preparedCamera: FLIGHT},
         nativeFlyTo: this.#nativeFlyTo,
