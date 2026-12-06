@@ -100,9 +100,17 @@ function describe(r) {
 // Resolves when the camera has arrived and its tiles are drawn. Warm-up moves of a prepared
 // flight are silent, so the first moveend is the arrival.
 async function moved(call) {
+  // Input on the map ends a prepared move before it starts, without a moveend.
+  const container = map.getContainer(), inputs = ['pointerdown', 'wheel', 'keydown'];
+  let quit;
+  const interrupted = new Promise((_, reject) => {
+    quit = () => reject(new DOMException('Interrupted by input', 'AbortError'));
+    for (const type of inputs) container.addEventListener(type, quit, {capture: true, once: true});
+  });
   const end = map.once('moveend');
   call();
-  await end;
+  try { await Promise.race([end, interrupted]); }
+  finally { for (const type of inputs) container.removeEventListener(type, quit, true); }
   if (!map.loaded() || !map.areTilesLoaded()) await map.once('idle');
 }
 
