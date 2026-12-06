@@ -44,7 +44,7 @@ for (const [name, from, to] of [
       const m = camera.map;
       const settle = c => new Promise(res => { m.once('idle', res); m.jumpTo(c); });
       await settle(from);
-      await new Promise(res => { m.once('moveend', res); m.flyTo({...to, duration: 300}); });
+      await new Promise(res => { m.once('moveend', res); m.flyTo({...to, duration: 300, prepared: false}); });
       const native = {c: m.getCenter().toArray(), z: m.getZoom(), b: m.getBearing(), p: m.getPitch(), pad: m.getPadding()};
       await settle({...from, bearing: 0, pitch: 0, padding: {top: 0, left: 0, right: 0, bottom: 0}});
       const result = await camera.flyTo({...to, duration: 600});
@@ -58,20 +58,19 @@ for (const [name, from, to] of [
   });
 }
 
-test('warm-up moves are tagged and hidden, and the snapshot is gone once the camera moves', async ({page}) => {
+test('warm-up moves happen behind the snapshot and are silent; the snapshot is gone once the camera moves', async ({page}) => {
   await openFixture(page, 'delay=160');
   const r = await page.evaluate(async t => {
-    const m = camera.map; const warm = []; let snapshotAtFirstFlightMove;
-    const onMove = e => { if (e.preparedCamera === 'warmup') warm.push(!!document.querySelector('.prepared-camera-snapshot'));
-      else if (snapshotAtFirstFlightMove === undefined) snapshotAtFirstFlightMove = !!document.querySelector('.prepared-camera-snapshot'); };
+    const m = camera.map; let snapshots = 0, movesUnderSnapshot = 0, snapshotAtFirstMove;
+    new MutationObserver(list => { for (const x of list) for (const n of x.addedNodes) if (n.classList?.contains('prepared-camera-snapshot')) snapshots++; })
+      .observe(m.getContainer(), {childList: true});
+    const onMove = () => { const shown = !!document.querySelector('.prepared-camera-snapshot');
+      if (shown) movesUnderSnapshot++; if (snapshotAtFirstMove === undefined) snapshotAtFirstMove = shown; };
     m.on('move', onMove);
     await camera.flyTo(t); m.off('move', onMove);
-    return {warmMoves: warm.length, allHidden: warm.every(Boolean), snapshotAtFirstFlightMove, left: document.querySelectorAll('.prepared-camera-snapshot').length};
+    return {snapshots, movesUnderSnapshot, snapshotAtFirstMove, left: document.querySelectorAll('.prepared-camera-snapshot').length};
   }, {...berlin, duration: 1600});
-  expect(r.warmMoves).toBeGreaterThan(0);
-  expect(r.allHidden).toBe(true);
-  expect(r.snapshotAtFirstFlightMove).toBe(false);
-  expect(r.left).toBe(0);
+  expect(r).toEqual({snapshots: 1, movesUnderSnapshot: 0, snapshotAtFirstMove: false, left: 0});
 });
 
 test('an unreachable tile source holds the flight boundedly and reports it', async ({page}) => {

@@ -15,7 +15,7 @@ async function custom(page, {raster = false, delay = 160, extra = {}, globe = fa
         raster ? {id: 'grid', type: 'raster', source: 'base', paint: {'raster-fade-duration': 0}}
           : {id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', paint: {'fill-color': '#378571', 'fill-antialias': false}}]};
     window.lastStyle = style;
-    camera.destroy();
+    camera.uninstall(); camera.map.remove();
     window.makeCamera = () => new PreparedCamera(document.getElementById('map'), {...options, createMap: (container, initial) =>
       new Map({container, style, center: [8.37, 49.19], zoom: 10, fadeDuration: 0, attributionControl: false, ...extra, ...initial})});
     window.camera = makeCamera();
@@ -41,7 +41,7 @@ test('on a globe map the default duration matches native globe flyTo', async ({p
   const r = await page.evaluate(async () => {
     const m = camera.map, to = {center: [13.405, 52.52], zoom: 11};
     const samples = [];
-    m.flyTo({...to, easing: t => { samples.push([performance.now(), t]); return 0; }});
+    m.flyTo({...to, prepared: false, easing: t => { samples.push([performance.now(), t]); return 0; }});
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))));
     m.stop();
     m.jumpTo({center: [8.37, 49.19], zoom: 10});

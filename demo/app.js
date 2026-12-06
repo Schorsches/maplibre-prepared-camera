@@ -1,117 +1,170 @@
+// The demo is written the way an app would be: it owns its map and adds prepared transitions with one line.
 import {Map, addProtocol} from '/node_modules/maplibre-gl/dist/maplibre-gl.mjs';
-import {PreparedCamera} from '/dist/index.js';
+import {preparedCamera} from '/dist/index.js';
+import {installSlowTiles, slowStyle, setDelay, holeMeter, HOLE} from '/demo/tiles.js';
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
-const live = query.get('style') !== 'fixture';
+const modes = ['live', 'offline', 'fixture'];
+const mode = modes.includes(query.get('style')) ? query.get('style') : 'live';
+const live = mode === 'live';
 const raster = query.get('type') === 'raster';
-const delay = Number(query.get('delay') ?? 220);
-const start = {center:[8.37,49.19],zoom:10};
-const places = [[13.405,52.52],[4.352,50.847],[8.37,49.19]];
+const delay = Number(query.get('delay') ?? (mode === 'offline' ? 300 : 220));
+const start = {center: [8.37, 49.19], zoom: 10};
+const places = [[13.405, 52.52], [4.352, 50.847], [8.37, 49.19]];
+const rhine = [[7.5, 47.6], [8.7, 50.1]];
 const status = $('status');
-const tileTemplate = (ext, fail) => location.origin+'/tiles/{z}/{x}/{y}.'+ext+'?delay='+delay+'&fail='+Number(fail);
-function fixture(fail) {
-  return {version:8, sources:{base:raster ?
-    {type:'raster',tileSize:256,tiles:[tileTemplate('png',fail)]} :
-    {type:'vector',tiles:[tileTemplate('pbf',fail)]}},
-    layers:[{id:'empty',type:'background',paint:{'background-color':'#ee42da'}},
-    ...(raster ? [{id:'grid',type:'raster',source:'base',paint:{'raster-fade-duration':0}}] : [
-      {id:'land',type:'fill',source:'base','source-layer':'land',paint:{'fill-color':'#378571','fill-antialias':false}},
-      {id:'roads',type:'line',source:'base','source-layer':'roads',paint:{'line-color':'#f3ddb9','line-width':3}}])]};
-}
-// MapLibre permits absent vector tiles in sparse datasets. For this coverage demo,
-// report an HTTP failure explicitly before it can become a successful empty tile.
-const checkedProtocol='demo-checked-tile';
-addProtocol(checkedProtocol,async (request, controller)=>{
-  const raw=request.url.slice(checkedProtocol.length+3);
-  const response=await fetch(raw,{signal:controller.signal});
-  if(!response.ok) throw new Error('Tile request failed (HTTP '+response.status+').');
-  return {data:await response.arrayBuffer(),cacheControl:response.headers.get('Cache-Control') ?? undefined,
-    expires:response.headers.get('Expires') ?? undefined};
-});
-function transformRequest(url,type){
-  if(type==='Tile' && (url.startsWith('https://tiles.openfreemap.org/') ||
-     (!live && url.startsWith(location.origin+'/tiles/')))) return {url:checkedProtocol+'://'+url};
-  return {url};
-}
-const options = Object.fromEntries(['maxWaitMs','holdMs','maxHoldMs']
-  .filter(key=>query.has(key)).map(key=>[key,Number(query.get(key))]));
+const say = text => { status.textContent = text; };
 
-let created = 0;
-const controller = new PreparedCamera($('map'),{...options,createMap(container,camera) {
-  const fail = query.has('failStage') && created>0;
-  created++;
-  return new Map({container,style:live?'https://tiles.openfreemap.org/styles/liberty':fixture(fail),
-    ...start,...camera,transformRequest,attributionControl:live?{}:false, fadeDuration:live&&!camera?300:0, maxTileCacheSize:128});
-}});
-if (live) { $('switch').href='/?style=fixture'; $('switch').textContent='Use delayed test tiles'; }
-controller.map.on('error', event => {status.textContent=event.error.message;});
-controller.map.once('idle',()=>status.textContent=live?'Ready.':'Local test tiles · '+delay+' ms delay per request. Magenta shows missing coverage.');
-controller.addEventListener('flightprogress',()=>{ if(status.textContent!=='Flying…') status.textContent='Flying…'; });
-controller.addEventListener('flighthold',({detail})=>{ if(detail.forced) status.textContent='Flying without full coverage…'; });
-const select = () => ({center:places[Number($('place').value)], zoom:11});
-let action = 0;
-let preparedFlight;
-let preparationExpiry;
-function clearPreparation() {
-  clearTimeout(preparationExpiry);
-  preparedFlight?.cancel();
-  preparedFlight=undefined;
-}
-$('prepare').onclick=async()=>{
-  const id=++action;
-  clearPreparation();
-  status.textContent='Preparing the flight…';
-  try {
-    const handle=await controller.prepare({kind:'fly',camera:{...select(),duration:1600}});
-    if(id!==action){handle.cancel();return;}
-    preparedFlight=handle;
-    preparationExpiry=setTimeout(()=>{
-      if(preparedFlight===handle){preparedFlight=undefined;status.textContent='Preparation expired. Fly will prepare a new route.';}
-    },10000);
-    status.textContent='Ready. Select Fly within 10 seconds.';
-  } catch(error) {
-    if(id===action) status.textContent=error.name==='AbortError'?'Preparation cancelled.':error.message;
-  }
+// Local fixture tiles from demo/server.mjs, used by the test suite.
+const tileTemplate = ext => location.origin + '/tiles/{z}/{x}/{y}.' + ext + '?delay=' + delay;
+const fixture = () => ({version: 8, sources: {base: raster ?
+  {type: 'raster', tileSize: 256, tiles: [tileTemplate('png')]} : {type: 'vector', tiles: [tileTemplate('pbf')]}},
+  layers: [{id: 'empty', type: 'background', paint: {'background-color': HOLE}},
+    ...(raster ? [{id: 'grid', type: 'raster', source: 'base', paint: {'raster-fade-duration': 0}}] : [
+      {id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', paint: {'fill-color': '#378571', 'fill-antialias': false}},
+      {id: 'roads', type: 'line', source: 'base', 'source-layer': 'roads', paint: {'line-color': '#f3ddb9', 'line-width': 3}}])]});
+
+// MapLibre permits absent vector tiles in sparse datasets. Report an HTTP failure explicitly
+// before it can become a successful empty tile.
+const checked = 'demo-checked-tile';
+addProtocol(checked, async (request, controller) => {
+  const response = await fetch(request.url.slice(checked.length + 3), {signal: controller.signal});
+  if (!response.ok) throw new Error('Tile request failed (HTTP ' + response.status + ').');
+  return {data: await response.arrayBuffer(), cacheControl: response.headers.get('Cache-Control') ?? undefined,
+    expires: response.headers.get('Expires') ?? undefined};
+});
+const transformRequest = (url, type) => ({url: type === 'Tile' && (url.startsWith('https://tiles.openfreemap.org/') ||
+  (mode === 'fixture' && url.startsWith(location.origin + '/tiles/'))) ? checked + '://' + url : url});
+if (mode === 'offline') { setDelay(delay); installSlowTiles(addProtocol); }
+
+const options = Object.fromEntries(['maxWaitMs', 'holdMs', 'maxHoldMs'].filter(k => query.has(k)).map(k => [k, Number(query.get(k))]));
+const map = new Map({container: $('map'), ...start, transformRequest, maxTileCacheSize: 128,
+  style: live ? 'https://tiles.openfreemap.org/styles/liberty' : mode === 'offline' ? slowStyle() : fixture(),
+  attributionControl: live ? {} : false, fadeDuration: live ? 300 : 0});
+
+// The one line an app adds. map.flyTo, map.fitBounds, map.flyToPC and map.jumpToPC are now prepared.
+let controller = preparedCamera(map, options);
+const meter = live ? undefined : holeMeter(map);
+
+// Controls.
+$('tiles').value = mode;
+$('tiles').onchange = () => { query.set('style', $('tiles').value); query.delete('delay'); location.search = query; };
+$('delay-row').hidden = mode !== 'offline';
+$('delay').value = String(delay);
+$('delay-out').value = delay + ' ms';
+$('delay').oninput = () => {
+  setDelay($('delay').value);
+  $('delay-out').value = $('delay').value + ' ms';
+  query.set('delay', $('delay').value);
+  history.replaceState(null, '', '?' + query);
 };
-function resetSelection() {
-  action++;
-  clearPreparation();
-  controller.cancel();
-  $('prepare').disabled=$('engine').value==='Native';
-  status.textContent='Ready.';
-}
-$('engine').onchange=resetSelection;
-$('place').onchange=resetSelection;
-function offerReturn() {
-  const select=$('place');
-  select.value=select.value==='2'?'0':'2';
-}
-async function go(kind) {
-  const id = ++action;
-  try {
-    const camera=select();
-    if ($('engine').value==='Native') {
-      controller.cancel();
-      const map=controller.map;
-      const idle=map.once('idle');
-      if(kind==='jump') map.jumpTo(camera); else map.flyTo({...camera,duration:1600});
-      status.textContent='Moving…';
-      await idle;
-      if(id===action) { status.textContent='Native camera complete.'; offerReturn(); }
-    } else {
-      status.textContent='Preparing map…';
-      const handle=kind==='fly'?preparedFlight:undefined;
-      preparedFlight=undefined;
-      clearTimeout(preparationExpiry);
-      const result=await(handle ? handle.play() : kind==='jump' ? controller.jumpTo(camera) : controller.flyTo({...camera,duration:1600}));
-      if(id===action) { status.textContent=describe(result); offerReturn(); }
-    }
-  } catch(error) {if(id===action) status.textContent=error.name==='AbortError'?'Cancelled.':error.message;}
-}
+if (matchMedia('(prefers-reduced-motion: reduce)').matches)
+  $('note').textContent = 'Your system asks for reduced motion, so Fly and Fit move instantly, as MapLibre does.';
+
+map.on('error', event => say(event.error.message));
+map.once('idle', () => say(live ? 'Ready.' : mode === 'offline'
+  ? 'Offline tiles · ' + delay + ' ms per tile. Magenta shows missing coverage.'
+  : 'Local test tiles · ' + delay + ' ms delay per request. Magenta shows missing coverage.'));
+const flying = () => { if (status.textContent !== 'Flying…') say('Flying…'); };
+const forced = ({detail}) => { if (detail.forced) say('Flying without full coverage…'); };
+function listen(c) { c.addEventListener('flightprogress', flying); c.addEventListener('flighthold', forced); }
+listen(controller);
+
+const prepared = () => $('engine').value === 'Prepared';
+const destination = () => ({center: places[Number($('place').value)], zoom: 11});
+let action = 0, preparedFlight, preparationExpiry;
+function clearPreparation() { clearTimeout(preparationExpiry); preparedFlight?.cancel(); preparedFlight = undefined; }
+function stopAll() { action++; clearPreparation(); controller?.cancel(); map.stop(); }
+function sync() { $('prepare').disabled = !prepared(); }
+
+$('engine').onchange = () => {
+  stopAll();
+  if (prepared()) { controller = preparedCamera(map, options); listen(controller); }
+  else { controller.uninstall(); controller = undefined; }
+  sync();
+  say(prepared() ? 'Prepared camera on. map.flyTo is prepared.' : 'Native MapLibre camera.');
+};
+$('place').onchange = () => { stopAll(); say('Ready.'); };
+
+const holes = () => {
+  if (!meter) return '';
+  const {holes} = meter.stop();
+  return ' · ' + holes + (holes === 1 ? ' frame' : ' frames') + ' with holes';
+};
+function offerReturn() { $('place').value = $('place').value === '2' ? '0' : '2'; }
 function describe(r) {
-  if(r.mode!=='flight') return r.mode+' · '+Math.round(r.preparationMs)+' ms preparation';
-  return 'flight · '+Math.round(r.clickToMotionMs)+' ms to motion · stretch '+r.stretch.toFixed(2)+' · held '+Math.round(r.heldMs)+' ms'+(r.forcedAdvances?' · '+r.forcedAdvances+' frames without coverage':'');
+  if (r.mode !== 'flight') return r.mode + ' · ' + Math.round(r.preparationMs) + ' ms preparation';
+  return 'flight · ' + Math.round(r.clickToMotionMs) + ' ms to motion · stretch ' + r.stretch.toFixed(2) + ' · held ' +
+    Math.round(r.heldMs) + ' ms' + (r.forcedAdvances ? ' · ' + r.forcedAdvances + ' frames without coverage' : '');
 }
-$('fly').onclick=()=>go('fly'); $('jump').onclick=()=>go('jump');
-$('cancel').onclick=()=>{action++;clearPreparation();controller.cancel();controller.map.stop();status.textContent='Cancelled.';};
-export {controller};
+// Resolves when the camera has arrived and its tiles are drawn. Warm-up moves of a prepared
+// flight are silent, so the first moveend is the arrival.
+async function moved(call) {
+  // Input on the map ends a prepared move before it starts, without a moveend.
+  const container = map.getContainer(), inputs = ['pointerdown', 'wheel', 'keydown'];
+  let quit;
+  const interrupted = new Promise((_, reject) => {
+    quit = () => reject(new DOMException('Interrupted by input', 'AbortError'));
+    for (const type of inputs) container.addEventListener(type, quit, {capture: true, once: true});
+  });
+  const end = map.once('moveend');
+  call();
+  try { await Promise.race([end, interrupted]); }
+  finally { for (const type of inputs) container.removeEventListener(type, quit, true); }
+  if (!map.loaded() || !map.areTilesLoaded()) await map.once('idle');
+}
+
+async function run(id, move) {
+  meter?.start();
+  try {
+    const text = await move();
+    if (id === action) { say(text + holes()); offerReturn(); }
+  } catch (error) {
+    meter?.stop();
+    if (id === action) say(error.name === 'AbortError' ? 'Cancelled.' : error.message);
+  }
+}
+
+$('prepare').onclick = async () => {
+  const id = ++action;
+  clearPreparation();
+  say('Preparing the flight…');
+  try {
+    const handle = await controller.prepare({kind: 'fly', camera: {...destination(), duration: 1600}});
+    if (id !== action) { handle.cancel(); return; }
+    preparedFlight = handle;
+    preparationExpiry = setTimeout(() => {
+      if (preparedFlight === handle) { preparedFlight = undefined; say('Preparation expired. Fly will prepare a new route.'); }
+    }, 10000);
+    say('Ready. Select Fly within 10 seconds.');
+  } catch (error) { if (id === action) say(error.name === 'AbortError' ? 'Preparation cancelled.' : error.message); }
+};
+$('fly').onclick = () => {
+  const id = ++action, camera = {...destination(), duration: 1600};
+  const handle = preparedFlight;
+  preparedFlight = undefined;
+  clearTimeout(preparationExpiry);
+  say(prepared() ? 'Preparing map…' : 'Moving…');
+  run(id, async () => prepared()
+    ? describe(await (handle ? handle.play() : map.flyToPC(camera)))
+    : (await moved(() => map.flyTo(camera)), 'Native flight complete'));
+};
+$('jump').onclick = () => {
+  const id = ++action;
+  clearPreparation();
+  say(prepared() ? 'Preparing map…' : 'Moving…');
+  run(id, async () => prepared()
+    ? describe(await map.jumpToPC(destination()))
+    : (await moved(() => map.jumpTo(destination())), 'Native jump complete'));
+};
+$('fit').onclick = () => {
+  const id = ++action;
+  clearPreparation();
+  say(prepared() ? 'Preparing map…' : 'Moving…');
+  // The same call an app already makes. With the plugin installed it runs as a prepared flight.
+  run(id, async () => { await moved(() => map.fitBounds(rhine, {padding: 40, duration: 1600})); return 'Fit complete'; });
+};
+$('cancel').onclick = () => { stopAll(); say('Cancelled.'); };
+sync();
+globalThis.map = map; // for the browser console
+export {map, controller};

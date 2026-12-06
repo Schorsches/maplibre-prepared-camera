@@ -1,11 +1,22 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prepared Camera 0.3.0 · MapLibre</title>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="icon" href="data:,">
+<title>Prepared Camera 0.4.0 · MapLibre</title>
 <link rel="stylesheet" href="/node_modules/maplibre-gl/dist/maplibre-gl.css"><link rel="stylesheet" href="/demo/style.css"></head>
-<body><main><header><h1>Camera transitions</h1><a id="switch" href="/?style=live">Use OpenFreeMap</a></header>
-<div id="map" aria-label="Interactive map"></div>
-<form><label>Camera <select id="engine"><option>Prepared</option><option>Native</option></select></label>
+<body><main>
+<header><h1>Prepared Camera</h1>
+<p class="lede">Gap-free <code>flyTo</code>, <code>fitBounds</code> and jumps for MapLibre GL JS, added to an existing map with one line: <code>preparedCamera(map)</code>.</p></header>
+<div id="map" role="region" aria-label="Interactive map"></div>
+<form aria-label="Camera controls" onsubmit="return false">
+<fieldset><legend>Setup</legend>
+<label>Camera <select id="engine"><option>Prepared</option><option>Native</option></select></label>
+<label>Tiles <select id="tiles"><option value="live">OpenFreeMap (online)</option><option value="offline">Offline slow tiles</option><option value="fixture">Local test tiles</option></select></label>
+<label id="delay-row">Tile delay <span class="range"><input id="delay" type="range" min="0" max="1000" step="50" aria-describedby="delay-out"><output id="delay-out" for="delay"></output></span></label>
+</fieldset>
+<fieldset><legend>Move</legend>
 <label>Destination <select id="place"><option value="0">Berlin</option><option value="1">Brussels</option><option value="2">Germersheim</option></select></label>
-<button type="button" id="prepare">Prepare flight</button><button type="button" id="jump">Jump</button><button type="button" id="fly">Fly</button><button type="button" id="cancel">Cancel</button></form>
-<p id="status" role="status">Loading the map…</p>
+<button type="button" id="fly" class="primary">Fly</button><button type="button" id="jump" class="primary">Jump</button>
+<button type="button" id="fit">Fit Upper Rhine</button><button type="button" id="prepare">Prepare flight</button><button type="button" id="cancel">Cancel</button>
+</fieldset></form>
+<p id="status" role="status" aria-live="polite">Loading the map…</p>
+<p id="note" class="note"></p>
 </main><script type="module" src="/demo/app.js"></script></body></html>

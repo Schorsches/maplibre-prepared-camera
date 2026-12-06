@@ -8,32 +8,58 @@ const mutants = [
     find: 'const covered = (pose) => pose.tiles', replace: 'const covered = (pose) => true || pose.tiles'},
   {name: 'warm-up skipped', file: 'dist/warmup.js',
     find: 'if (!uncovered(coverage, poses))\n        return { views: 0 };', replace: 'return { views: 0 };'},
-  {name: 'warm-up snapshot hidden', file: 'dist/warmup.js',
-    find: 'z-index:1;pointer-events:none', replace: 'z-index:1;pointer-events:none;visibility:hidden'},
+  {name: 'snapshot hidden (warm-up and jump)', file: 'dist/snapshot.js',
+    find: "z-index:1;pointer-events:' + (interactive", replace: "z-index:1;visibility:hidden;pointer-events:' + (interactive"},
   {name: 'final traced pose skipped', file: 'dist/gated.js',
     find: 'live.jumpTo({ ...end, elevation: undefined }, options.eventData);', replace: ';'},
-  {name: 'style change ignored', file: 'dist/index.js',
-    find: "map.on('style.load', restyled);", replace: ''},
-  {name: 'Jump stage context loss reported as cancellation', file: 'dist/index.js',
-    find: "const contextLost = () => onError({ error: new Error('The graphics context of the prepared map was lost.') });",
-    replace: 'const contextLost = cancel;'},
-  {name: 'resize cancels a prepared Jump', file: 'dist/index.js',
-    find: "const resized = () => { if (request.kind === 'fly')", replace: 'const resized = () => { if (true)'},
+  {name: 'style change before play ignored', file: 'dist/index.js',
+    find: "map.on('style.load', restyled);\n        map.on('webglcontextlost', cancel);", replace: "map.on('webglcontextlost', cancel);"},
+  {name: 'style change mid-flight ignored', file: 'dist/index.js',
+    find: "map.on('style.load', restyled);\n            job.clean.push(", replace: 'job.clean.push('},
   {name: 'evicted tiles still count as coverage', file: 'dist/coverage.js',
     find: 'this.#watchEviction(map, sourceId);', replace: ''},
   {name: 'takeover stops a camera call made inside a listener', file: 'dist/index.js',
     find: 'onTakenOver: () => { job.flying = false;', replace: 'onTakenOver: () => {'},
-  {name: 'flight settles after its final moveend', file: 'dist/index.js',
-    find: 'onFinish: () => {', replace: 'onFinish: () => { return;'},
   {name: 'trace before the live style loads', file: 'dist/index.js',
-    find: 'await styleParsed(originMap, signal, deadline);', replace: ''},
+    find: 'await styleParsed(map, signal, deadline);', replace: ''},
   {name: 'probe ignores the live map limits', file: 'dist/probe.js',
     find: '    #sync(live) {', replace: '    #sync(live) { return;'},
   {name: 'warm-up timeout rejects the Fly', file: 'dist/warmup.js',
     find: 'if (error instanceof TransitionTimeout)\n                    break;', replace: 'if (false) break;'},
+  {name: 'map.flyTo not replaced', file: 'dist/index.js',
+    find: "define('flyTo', (camera, eventData) => {", replace: "void ('flyTo', (camera, eventData) => {"},
+  {name: 'map.fitBounds not replaced', file: 'dist/index.js',
+    find: "define('fitBounds', (bounds, options, eventData) => {", replace: "void ('fitBounds', (bounds, options, eventData) => {"},
+  {name: 'app eventData dropped from the flight', file: 'dist/index.js',
+    find: 'eventData: { ...eventData, preparedCamera: FLIGHT },', replace: 'eventData: { preparedCamera: FLIGHT },'},
+  {name: 'warm-up moves audible to listeners', file: 'dist/warmup.js',
+    find: 'if (data?.preparedCamera === WARMUP && type && MOVEMENT.test(type)) {', replace: 'if (false) {'},
+  {name: 'cancelled jump keeps the half-loaded destination', file: 'dist/index.js',
+    find: 'this.#nativeJumpTo({ ...origin }, tag);', replace: ''},
+  {name: 'jump reveals over failed tiles', file: 'dist/index.js',
+    find: 'const failed = (event) => {', replace: 'const failed = (event) => { return;'},
+  {name: 'jump context loss reported as cancellation', file: 'dist/index.js',
+    find: "const lost = () => this.#abort(job, new Error('The graphics context was lost during the jump.'));",
+    replace: "const lost = () => this.#abort(job, abortError('lost'));"},
+  {name: 'resize during a jump treated as takeover', file: 'dist/index.js',
+    find: 'if (size() !== lastSize) {', replace: 'if (false) {'},
+  {name: 'warm-up zoom skips the style update', file: 'dist/warmup.js',
+    find: 'restyle(this);', replace: 'this.setRenderWorldCopies(this.getRenderWorldCopies());'},
+  {name: 'superseded jump jumps back', file: 'dist/index.js',
+    find: 'const superseded = this.#job !== undefined && this.#job !== job;', replace: 'const superseded = false;'},
+  {name: 'removed map still reverts the jump', file: 'dist/index.js',
+    find: '!superseded && !this.#disposed)', replace: '!superseded)'},
+  {name: 'map.stop() ignores a flight being prepared', file: 'dist/index.js',
+    find: "if (this.#job?.kind === 'fly')", replace: 'if (false)'},
+  {name: 'instant flyTo made asynchronous', file: 'dist/index.js',
+    find: '|| instantly(plain)) {', replace: ') {'},
+  {name: 'failed preparation does not fly natively', file: 'dist/index.js',
+    find: 'try {\n                        this.#nativeFlyTo(plain, eventData);', replace: 'try {'},
+  {name: "a jump clears the app's own aria-busy", file: 'dist/index.js',
+    find: "if (this.#busyBefore === null)", replace: 'if (true)'},
 ];
 
-const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs', 'tests/jump.spec.mjs', 'tests/review.spec.mjs'];
+const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs', 'tests/jump.spec.mjs', 'tests/review.spec.mjs', 'tests/attach.spec.mjs'];
 let applicable = 0, survivors = [];
 for (const m of mutants) {
   let original;
@@ -48,6 +74,6 @@ for (const m of mutants) {
     if (!killed) survivors.push(m.name);
   } finally { await writeFile(m.file, original); }
 }
-if (!applicable) { console.error('No mutant applies to this build: update scripts/mutation-guard.mjs.'); process.exit(1); }
-if (survivors.length) { console.error('Surviving or stale mutants: ' + survivors.join(', ')); process.exit(1); }
+if (!applicable) { console.log('GUARD FAILED: no mutant applies to this build: update scripts/mutation-guard.mjs.'); process.exit(1); }
+if (survivors.length) { console.log('GUARD FAILED: surviving or stale mutants: ' + survivors.join(', ')); process.exit(1); }
 console.log(applicable + ' mutants killed');

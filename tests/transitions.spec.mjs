@@ -26,32 +26,6 @@ async function open(page, query='') {
       }
       return realFire.call(this,e,...args);
     };
-    controller.addEventListener('activechange',e=>frames.push(last.get(e.detail.map) ?? 35));
-  });
-}
-for (const type of ['vector','raster']) {
-  test(type+' cold jump keeps the destination covered at cutover',async({page})=>{
-    await open(page,'type='+type+'&delay=220');
-    const results=await page.evaluate(async()=>{
-      frames.length=0;
-      const map=camera.map;
-      const settled=map.once('idle');
-      map.jumpTo(target);
-      await settled;
-      const native=frames.slice();
-      const reset=map.once('idle');
-      map.jumpTo({center:[8.37,49.19],zoom:10});
-      await reset;
-      frames.length=0;
-      const result=await camera.jumpTo(target);
-      return {native,prepared:frames.slice(),result,oldMapReplaced:map!==camera.map,canvases:document.querySelectorAll('.maplibregl-canvas').length};
-    });
-    console.log(type,JSON.stringify(results));
-    expect(Math.max(...results.native)).toBe(35);
-    expect(results.prepared.length).toBeGreaterThan(0);
-    expect(Math.max(...results.prepared)).toBe(0);
-    expect(results.oldMapReplaced).toBe(true);
-    expect(results.canvases).toBe(1);
   });
 }
 test('reduced motion preserves fly offset and skips route work',async({page})=>{
@@ -81,14 +55,6 @@ test('timeout preserves interactive origin and releases stage',async({page})=>{
   });
   expect(result).toEqual({error:'TimeoutError',same:true,count:1});
 });
-test('tile failure preserves origin',async({page})=>{
-  await open(page,'failStage=1&delay=20');
-  const result=await page.evaluate(async()=>{
-    const original=camera.map;
-    try {await camera.jumpTo(target);return false;}catch {return original===camera.map;}
-  });
-  expect(result).toBe(true);
-});
 test('signal and subsequent user interaction discard speculative work',async({page})=>{
   await open(page,'delay=50');
   const result=await page.evaluate(async()=>{
@@ -99,10 +65,10 @@ test('signal and subsequent user interaction discard speculative work',async({pa
     const h=await camera.prepare({kind:'jump',camera:target});
     camera.map.getCanvas().dispatchEvent(new PointerEvent('pointerdown',{bubbles:true}));
     const b=await h.play().catch(e=>e.name);
-    camera.destroy(); camera.destroy();
-    return {a,b,count:document.querySelectorAll('.maplibregl-canvas').length};
+    camera.uninstall(); camera.uninstall();
+    return {a,b,count:document.querySelectorAll('.maplibregl-canvas').length,restored:!Object.hasOwn(camera.map,'flyTo')};
   });
-  expect(result).toEqual({a:'AbortError',b:'AbortError',count:0});
+  expect(result).toEqual({a:'AbortError',b:'AbortError',count:1,restored:true});
 });
 test('antimeridian flight finishes on the intended world copy',async({page})=>{
   await open(page,'delay=25&maxWaitMs=8000');
@@ -140,7 +106,7 @@ test('continuously repainting globe with an application protocol can use the ren
   const data=await page.evaluate(async()=>{
     const {Map,addProtocol,removeProtocol}=await import('/node_modules/maplibre-gl/dist/maplibre-gl.mjs');
     const {PreparedCamera}=await import('/dist/index.js');
-    camera.destroy();
+    camera.uninstall(); camera.map.remove();
     let loaded=0;
     addProtocol('localgrid',async(params,ac)=>{
       const u=new URL(params.url);
@@ -149,18 +115,17 @@ test('continuously repainting globe with an application protocol can use the ren
       loaded++;
       return {data};
     });
-    let count=0;
     const c=new PreparedCamera(document.querySelector('#map'),{readiness:'render',
       acceptFrame:(map,view)=>view!=='destination'||map.queryRenderedFeatures({layers:['land']}).length>0,
       createMap:(container,initial)=>{
         const m=new Map({container,center:[8.3,49.1],zoom:2,...initial,style:{
           version:8,projection:{type:'globe'},sources:{s:{type:'vector',tiles:['localgrid://tiles/{z}/{x}/{y}']}},
           layers:[{id:'land',type:'fill',source:'s','source-layer':'land',paint:{'fill-color':'#378571'}}]}});
-        if(count++) m.repaint=true;
         return m;
       }});
     try {
       await c.map.once('idle');
+      c.map.repaint=true; // from here on the map never idles: only the render gate can pass
       const r=await c.jumpTo({center:[139.7,35.7],zoom:3});
       return {mode:r.mode,loaded,lng:c.map.getCenter().lng};
     } finally {c.destroy();removeProtocol('localgrid');}

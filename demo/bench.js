@@ -1,7 +1,8 @@
 // Real-device Fly benchmark on plugin defaults. Each route runs cold (new map, cache-busted tile URLs)
 // and warm (the same map, tiles already in memory). Results are comparable across devices.
-import {Map} from '/node_modules/maplibre-gl/dist/maplibre-gl.mjs';
-import {PreparedCamera} from '/dist/index.js';
+import {Map, addProtocol} from '/node_modules/maplibre-gl/dist/maplibre-gl.mjs';
+import {preparedCamera} from '/dist/index.js';
+import {installSlowTiles, slowStyle, setDelay} from '/demo/tiles.js';
 const $ = id => document.getElementById(id);
 const start = {center: [8.37, 49.19], zoom: 10, bearing: 0, pitch: 0};
 export const routes = [
@@ -31,13 +32,13 @@ async function refreshMs() {
 }
 const heap = () => performance.memory?.usedJSHeapSize;
 
-async function runOne(camera, route, refresh) {
-  const map = camera.map, moves = [];
+async function runOne(map, route, refresh) {
+  const moves = [];
   let peak = heap() ?? 0;
   const onMove = e => { if (e.preparedCamera !== 'warmup') moves.push(performance.now()); const h = heap(); if (h > peak) peak = h; };
   map.on('move', onMove);
   try {
-    const r = await camera.flyTo({...route.camera, duration: undefined});
+    const r = await map.flyToPC({...route.camera, duration: undefined});
     const gaps = moves.slice(1).map((v, i) => v - moves[i]);
     return {mode: r.mode, clickToMotionMs: Math.round(r.clickToMotionMs), durationMs: Math.round(r.durationMs),
       stretch: +r.stretch.toFixed(2), heldMs: Math.round(r.heldMs), forcedAdvances: r.forcedAdvances,
@@ -46,37 +47,40 @@ async function runOne(camera, route, refresh) {
   } finally { map.off('move', onMove); }
 }
 
-function createCamera(host, live, globe, bust) {
-  return new PreparedCamera(host, {createMap: (container, initial) => {
-    const map = new Map({container, style: live ? 'https://tiles.openfreemap.org/styles/liberty' : fixtureStyle(),
-      ...start, ...initial, attributionControl: false,
-      transformRequest: (url, type) => ({url: bust && type === 'Tile' ? url + (url.includes('?') ? '&' : '?') + 'bench=' + bust : url})});
-    if (globe) map.once('style.load', () => map.setProjection({type: 'globe'}));
-    return map;
-  }});
+let offline = false;
+const styleFor = tiles => tiles === 'live' ? 'https://tiles.openfreemap.org/styles/liberty' : tiles === 'offline' ? slowStyle('slow-bench') : fixtureStyle();
+// An app's own map plus the one-line plugin install, as in production.
+function createMap(container, tiles, globe, bust) {
+  const map = new Map({container, style: styleFor(tiles), ...start, attributionControl: false,
+    transformRequest: (url, type) => ({url: bust && type === 'Tile' && url.startsWith('http') ? url + (url.includes('?') ? '&' : '?') + 'bench=' + bust : url})});
+  if (globe) map.once('style.load', () => map.setProjection({type: 'globe'}));
+  return {map, camera: preparedCamera(map)};
 }
 const idle = map => new Promise(r => map.loaded() && map.areTilesLoaded() ? r() : map.once('idle', r));
 
-export async function benchmark(live, log = () => {}) {
+// tiles: 'live' (OpenFreeMap), 'offline' (generated in the browser, 160 ms) or 'fixture' (demo server).
+export async function benchmark(tiles, log = () => {}) {
+  if (tiles === true || tiles === false) tiles = tiles ? 'live' : 'fixture';
+  if (tiles === 'offline' && !offline) { offline = true; setDelay(160); installSlowTiles(addProtocol, 'slow-bench'); }
   const refresh = await refreshMs(), rows = [];
   for (const route of routes) {
     const host = document.createElement('div');
     host.style.cssText = 'position:absolute;inset:0';
     $('map').style.position = 'relative';
     $('map').append(host);
-    const camera = createCamera(host, live, route.globe, Date.now() + route.name);
+    const {map, camera} = createMap(host, tiles, route.globe, Date.now() + route.name);
     try {
-      await idle(camera.map);
+      await idle(map);
       log('cold ' + route.name);
-      rows.push({route: route.name, run: 'cold', ...await runOne(camera, route, refresh)});
-      camera.map.jumpTo(start);
-      await idle(camera.map);
+      rows.push({route: route.name, run: 'cold', ...await runOne(map, route, refresh)});
+      map.jumpTo(start);
+      await idle(map);
       log('warm ' + route.name);
-      rows.push({route: route.name, run: 'warm', ...await runOne(camera, route, refresh)});
+      rows.push({route: route.name, run: 'warm', ...await runOne(map, route, refresh)});
     } catch (e) { rows.push({route: route.name, run: 'error', error: e.name + ': ' + e.message}); }
-    finally { camera.destroy(); host.remove(); }
+    finally { camera.uninstall(); map.remove(); host.remove(); }
   }
-  return {date: new Date().toISOString(), device: device(), refreshMs: +refresh.toFixed(2), tiles: live ? 'OpenFreeMap' : 'fixture 160 ms', rows};
+  return {date: new Date().toISOString(), device: device(), refreshMs: +refresh.toFixed(2), tiles: {live: 'OpenFreeMap', offline: 'offline 160 ms', fixture: 'fixture 160 ms'}[tiles], rows};
 }
 
 export function table(report) {
@@ -93,7 +97,7 @@ let last;
 $('run').onclick = async () => {
   $('run').disabled = true;
   try {
-    last = await benchmark($('tiles').value === 'live', step => { $('status').textContent = 'Running: ' + step; });
+    last = await benchmark($('tiles').value, step => { $('status').textContent = 'Running: ' + step; });
     $('out').textContent = table(last);
     console.table(last.rows);
     $('status').textContent = 'Done. Copy JSON to compare devices.';

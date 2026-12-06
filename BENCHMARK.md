@@ -1,6 +1,6 @@
-# Prepared Camera 0.3.0 measurements
+# Prepared Camera measurements
 
-Test date: 5 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
+The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.4.0 on 6 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
 
 ## CI: local fixture, cold cache
 
@@ -23,16 +23,16 @@ Stretch is visible motion time divided by the requested duration. "Click to firs
 
 | Route | Run | Click to motion | Duration | Stretch | Held | Forced | Frames | Missed | Peak JS heap |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| short | cold | 365 ms | 1761 ms | 0.99 | 0 | 0 | 107 | 0 | 10.4 MiB |
-| short | warm | 66 ms | 1766 ms | 1.00 | 0 | 0 | 107 | 1 | 11.4 MiB |
-| medium | cold | 399 ms | 4465 ms | 1.00 | 0 | 0 | 269 | 0 | 17.9 MiB |
-| medium | warm | 67 ms | 4452 ms | 1.01 | 0 | 0 | 267 | 1 | 22.8 MiB |
-| long | cold | 399 ms | 5377 ms | 1.00 | 0 | 0 | 323 | 1 | 27.4 MiB |
-| long | warm | 66 ms | 5377 ms | 1.01 | 0 | 0 | 323 | 2 | 28.9 MiB |
-| pitched | cold | 433 ms | 5686 ms | 1.00 | 0 | 0 | 343 | 0 | 31.2 MiB |
-| pitched | warm | 383 ms | 5686 ms | 1.00 | 0 | 0 | 343 | 1 | 34.8 MiB |
-| globe | cold | 469 ms | 6916 ms | 1.00 | 0 | 0 | 414 | 2 | 36.5 MiB |
-| globe | warm | 383 ms | 6916 ms | 1.00 | 0 | 0 | 416 | 2 | 36.5 MiB |
+| short | cold | 429 ms | 1761 ms | 0.99 | 0 | 0 | 106 | 0 | 10.6 MiB |
+| short | warm | 66 ms | 1761 ms | 1.00 | 0 | 0 | 106 | 1 | 11.4 MiB |
+| medium | cold | 400 ms | 4465 ms | 1.00 | 0 | 0 | 268 | 1 | 17.7 MiB |
+| medium | warm | 67 ms | 4439 ms | 1.01 | 0 | 0 | 266 | 2 | 18.6 MiB |
+| long | cold | 477 ms | 5377 ms | 1.00 | 0 | 0 | 323 | 1 | 27.0 MiB |
+| long | warm | 67 ms | 5377 ms | 1.01 | 0 | 0 | 322 | 1 | 28.4 MiB |
+| pitched | cold | 416 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 32.0 MiB |
+| pitched | warm | 367 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 34.9 MiB |
+| globe | cold | 636 ms | 6862 ms | 1.00 | 0 | 0 | 406 | 3 | 35.4 MiB |
+| globe | warm | 481 ms | 6862 ms | 1.00 | 0 | 0 | 409 | 1 | 37.7 MiB |
 
 The heap figure is `performance.memory` (Chromium only) and grows across routes because the page runs them in sequence; it excludes GPU memory.
 
@@ -46,7 +46,7 @@ Measured in the same container during the 0.2.0 review: 13 to 15.5 s before any 
 
 ## Compatibility
 
-The suite passes on MapLibre GL JS 6.21.0. Releases 6.0.0 to 6.20.0 draw a loading tile's ancestor from the out-of-view cache only after the tile itself has finished, so the warm-up's coarse tiles would not fill in, and a 6.15.0 run showed holes in 56 of 113 frames with the gate reporting full coverage. 0.3.0 therefore refuses maps older than 6.21 at construction (`RangeError`), and the peer dependency is `^6.21.0`. Firefox and Safari haven't been run.
+The suite passes on MapLibre GL JS 6.21.0. Releases 6.0.0 to 6.20.0 draw a loading tile's ancestor from the out-of-view cache only after the tile itself has finished, so the warm-up's coarse tiles would not fill in, and a 6.15.0 run showed holes in 56 of 113 frames with the gate reporting full coverage. The plugin therefore refuses maps older than 6.21 when it is installed (`RangeError`), and the peer dependency is `^6.21.0`. Firefox and Safari haven't been run.
 
 ## What "no holes" means here
 
@@ -56,7 +56,7 @@ Every ideal tile of every traced pose, or an ancestor within MapLibre's placehol
 
 Run the benchmark on each device, cold (fresh page load) and as delivered:
 
-- **Desktop GPU:** `npm run build && npm run demo`, open `http://127.0.0.1:4177/demo/bench.html`, choose OpenFreeMap, select **Run benchmark**, then **Copy JSON**.
+- **Desktop GPU:** `npm run build && npm run demo`, open `http://127.0.0.1:4177/demo/bench.html`, choose OpenFreeMap (or **Offline slow tiles** to take the network out of the measurement), select **Run benchmark**, then **Copy JSON**.
 - **Android (Chrome) and iPhone (Safari 16.4 or later):** `npm run build && node demo/export.mjs --bench`, host `Prepared-Camera-Benchmark.html` on any static server reachable from the phone (or open it from local storage), and run it there. Read the table on the page, or attach Chrome remote debugging (`chrome://inspect`) or Safari Web Inspector to read `console.table`.
 
 Targets for the device runs: under 1 s to motion, stretch at most 1.5, `forcedAdvances` 0. Record the device, browser version, network and whether it was the first load.
