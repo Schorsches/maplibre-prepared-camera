@@ -56,10 +56,11 @@ await map.jumpToPC({center: [8.4037, 49.0069], zoom: 13});              // snaps
 
 | Method | With the plugin |
 | --- | --- |
-| `map.flyTo(options, eventData?)` | Prepared flight. Returns the map synchronously, like MapLibre. An interrupted flight doesn't throw (neither does MapLibre's); other failures fire the map's `error` event. |
+| `map.flyTo(options, eventData?)` | Prepared flight. Returns the map synchronously, like MapLibre. Calls MapLibre applies at once (`animate: false`, `duration: 0`, the operating system's reduced-motion setting) stay synchronous and native. An interrupted flight doesn't throw (neither does MapLibre's). If preparing fails before anything moves (for example, the style isn't parsed within `maxWaitMs`), it flies natively and logs a warning; a failure after that fires the map's `error` event. |
 | `map.fitBounds(bounds, options?, eventData?)` | Prepared flight to the fitted camera. `linear: true` stays native. |
 | `map.flyToPC(options, eventData?)` | Same options as `flyTo`. Returns a promise of the [result](#policy-and-failure-behavior). Rejects with `AbortError` when interrupted. |
 | `map.jumpToPC(options, eventData?)` | Same options as `jumpTo`. Resolves when the destination is rendered. |
+| `map.stop()` | Also cancels a flight that is still being prepared or warmed up. |
 | `map.jumpTo`, `setCenter`, `setZoom`, `easeTo`, hash sync | Untouched. MapLibre calls `jumpTo` synchronously from its own setters, so it stays native. |
 
 **Extra options** on `flyTo`, `fitBounds`, `flyToPC` and `jumpToPC`: `prepared: false` runs MapLibre's native method for that one call; `maxHoldMs` overrides the plugin option for one flight.
@@ -100,7 +101,8 @@ Handle rejected preparation promises when starting work in the background. Abort
 - `cancel()`, an `AbortSignal` or `uninstall()` stops a Fly at any stage. Aborting during the warm-up restores the original view before the snapshot is removed.
 - A style change aborts a Fly at its current pose.
 - A transition started from the flight's final `moveend` doesn't cancel the finished one.
-- During a Jump, the frozen view is on top and takes pointer input. A tap, scroll or key press, `cancel()`, a timeout (`maxWaitMs`), a lost graphics context or a failed destination tile puts the original view back behind the snapshot before it is removed, so a half-loaded destination is never shown. The promise rejects with `AbortError`, `TimeoutError` or `Error`. An app camera call during the Jump wins without a restore. The map container carries `aria-busy="true"` while a Jump is pending.
+- A newer `flyToPC`, `jumpToPC` or prepared `flyTo` replaces a pending one and starts from where the camera is; it isn't jumped back first.
+- During a Jump, the frozen view is on top and takes pointer input. A tap, scroll or key press, `cancel()`, a timeout (`maxWaitMs`), a lost graphics context or a failed destination tile puts the original view back behind the snapshot before it is removed, so a half-loaded destination is never shown. The promise rejects with `AbortError`, `TimeoutError` or `Error`. An app camera call during the Jump, including an animation such as `easeTo`, wins without a restore. Removing the map ends the Jump at once. The map container carries `aria-busy="true"` while a Jump is pending.
 
 ## Policy and failure behavior
 

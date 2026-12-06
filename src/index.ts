@@ -80,10 +80,13 @@ declare module 'maplibre-gl' {
 
 const PLAY = Symbol('play');
 type InternalTransition = PreparedTransition & {[PLAY]?: (calledAt: number) => Promise<TransitionResult>};
-type Job = {controller: AbortController; flying: boolean; clean: (() => void)[]};
+type Job = {kind: 'fly' | 'jump'; controller: AbortController; flying: boolean; clean: (() => void)[]};
 type Settings = Required<Omit<PreparedCameraMapOptions, 'acceptFrame'>> & Pick<PreparedCameraMapOptions, 'acceptFrame'>;
 const abortError = (reason: string) => new DOMException(reason, 'AbortError');
 const installed = new WeakSet<LibreMap>();
+const reducedMotion = () => typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** MapLibre would apply this flyTo at once (animate:false, duration 0, reduced motion): no route to prepare. */
+const instantly = (camera: FlyToOptions) => camera.animate === false || camera.duration === 0 || (!camera.essential && reducedMotion());
 
 /**
  * The coverage gate counts tiles in MapLibre's out-of-view cache as placeholders. MapLibre draws them in
@@ -140,6 +143,8 @@ export class PreparedCameraController extends EventTarget {
   #job?: Job;
   #probe?: Probe;
   #disposed = false;
+  #busy = 0;
+  #busyBefore: string | null = null;
 
   constructor(map: LibreMap, options: PreparedCameraMapOptions = {}) {
     super();
@@ -153,7 +158,7 @@ export class PreparedCameraController extends EventTarget {
     this.#nativeJumpTo = (camera, eventData) => jump.call(map, camera, eventData);
     this.#coverage = new Coverage(map);
     installed.add(map);
-    const define = (name: 'flyTo' | 'fitBounds' | 'flyToPC' | 'jumpToPC', value: unknown) => {
+    const define = (name: 'flyTo' | 'fitBounds' | 'flyToPC' | 'jumpToPC' | 'stop', value: unknown) => {
       const own = Object.getOwnPropertyDescriptor(map, name);
       Object.defineProperty(map, name, {value, configurable: true, writable: true});
       this.#restore.push(() => {
@@ -164,13 +169,31 @@ export class PreparedCameraController extends EventTarget {
     define('flyToPC', (camera: PreparedFlyToOptions, eventData?: object) => this.flyTo(camera, eventData));
     define('jumpToPC', (camera: PreparedJumpToOptions, eventData?: object) => this.jumpTo(camera, eventData));
     if (config.override) define('flyTo', (camera: PreparedFlyToOptions, eventData?: object) => {
-      if (camera?.prepared === false) return this.#nativeFlyTo(split(camera).camera, eventData);
-      // MapLibre's contract: return the map at once and never reject. Interruptions are normal; anything else is a map error.
-      this.flyTo(camera, eventData).catch(error => {
-        if ((error as Error)?.name !== 'AbortError') map.fire('error', {error});
-      });
+      const plain = split(camera ?? {}).camera as FlyToOptions;
+      // Calls MapLibre applies at once stay synchronous, exactly as without the plugin.
+      if (camera?.prepared === false || instantly(plain)) { this.cancel(); return this.#nativeFlyTo(plain, eventData); }
+      // MapLibre's contract: return the map at once and never reject. Interruptions are normal.
+      const calledAt = performance.now();
+      this.prepare({kind: 'fly', camera}, undefined, eventData).then(
+        (prepared: InternalTransition) => (prepared[PLAY] ? prepared[PLAY](calledAt) : prepared.play()).catch(error => {
+          if ((error as Error)?.name !== 'AbortError') map.fire('error', {error});
+        }),
+        error => {
+          if ((error as Error)?.name === 'AbortError') return;
+          // Preparing failed before anything moved (a slow style, no spare WebGL context): fly natively, as MapLibre would.
+          console.warn('Prepared camera: flying natively because preparation failed.', error);
+          try { this.#nativeFlyTo(plain, eventData); } catch (nativeError) { map.fire('error', {error: nativeError}); }
+        });
       return map;
     });
+    // map.stop() ends a pending flight too, also while it is still being prepared or warmed up.
+    if (config.override) {
+      const stop = map.stop;
+      define('stop', (...args: unknown[]) => {
+        if (this.#job?.kind === 'fly') this.cancel();
+        return (stop as (...a: unknown[]) => LibreMap).apply(map, args);
+      });
+    }
     // MapLibre 6.21 runs fitBounds on an internal camera object, so a non-linear fit never reaches map.flyTo.
     // This is its _fitInternal on public methods: the fitted camera, then the caller's options, then flyTo.
     if (config.override) {
@@ -238,7 +261,7 @@ export class PreparedCameraController extends EventTarget {
     this.cancel();
     const map = this.map;
     const origin = readCamera(map);
-    const job: Job = {controller: new AbortController(), flying: false, clean: []};
+    const job: Job = {kind: input.kind, controller: new AbortController(), flying: false, clean: []};
     this.#job = job;
     const signal = job.controller.signal;
     const externalAbort = () => this.#abort(job, external?.reason);
@@ -297,17 +320,19 @@ export class PreparedCameraController extends EventTarget {
     const deadline = started + this.#options.maxWaitMs, origin = readCamera(map), container = map.getContainer();
     const tag = {...eventData, preparedCamera: JUMP};
     let snapshot: HTMLCanvasElement | undefined, takenOver = false;
-    container.setAttribute('aria-busy', 'true');
+    if (this.#busy++ === 0) { this.#busyBefore = container.getAttribute('aria-busy'); container.setAttribute('aria-busy', 'true'); }
     try {
       signal.throwIfAborted();
       snapshot = await freeze(map, signal, deadline, true);
       // Input lands on the snapshot: it cancels the jump instead of moving a map the user can't see.
       const cancel = () => this.#abort(job, abortError('The jump was cancelled by user input'));
-      let destination: ReturnType<typeof readCamera> | undefined;
+      // A resize fires movestart too, after the container changed size. Any other movestart is the app moving the camera,
+      // also an animation that has not changed the camera yet.
+      const size = () => container.clientWidth + 'x' + container.clientHeight;
+      let lastSize = size();
       const interrupted = (event: unknown) => {
         if ((event as {preparedCamera?: unknown}).preparedCamera === JUMP) return;
-        // A resize fires movestart too, but keeps the camera: only a real camera change is a takeover.
-        if (destination && !cameraChanged(destination, readCamera(map))) return;
+        if (size() !== lastSize) { lastSize = size(); return; }
         takenOver = true;
         this.#abort(job, abortError('The camera was moved'));
       };
@@ -316,32 +341,39 @@ export class PreparedCameraController extends EventTarget {
       const failed = (event: {error?: unknown; tile?: unknown; sourceId?: unknown}) => {
         if (event.tile || event.sourceId) this.#abort(job, event.error instanceof Error ? event.error : new Error('A map tile failed to load.'));
       };
+      // MapLibre reports some failed tiles (a 404 among them) only through sourcedata, and can then still go idle.
+      const errored = (event: {tile?: {state?: string}}) => {
+        if (event.tile?.state === 'errored') this.#abort(job, new Error('A requested map tile is unavailable.'));
+      };
       const shot = snapshot;
       shot.addEventListener('pointerdown', cancel); shot.addEventListener('wheel', cancel, {passive: true});
       container.addEventListener('keydown', cancel, true);
-      map.on('movestart', interrupted); map.on('webglcontextlost', lost); map.on('error', failed);
+      map.on('movestart', interrupted); map.on('webglcontextlost', lost); map.on('error', failed); map.on('sourcedata', errored);
       job.clean.push(() => {
         shot.removeEventListener('pointerdown', cancel); shot.removeEventListener('wheel', cancel);
         container.removeEventListener('keydown', cancel, true);
-        map.off('movestart', interrupted); map.off('webglcontextlost', lost); map.off('error', failed);
+        map.off('movestart', interrupted); map.off('webglcontextlost', lost); map.off('error', failed); map.off('sourcedata', errored);
       });
       this.#nativeJumpTo({...camera}, tag);
-      destination = readCamera(map);
       await waitForView(map, 'destination', signal, deadline, this.#options);
       signal.throwIfAborted();
       this.#settle(job);
       return Object.freeze({mode: 'jump', reason: 'requested', samplesReady: 0, preparationMs: performance.now() - started});
     } catch (error) {
       this.#abort(job, error);
-      // Never reveal a half-loaded destination: go back to the origin behind the snapshot, unless someone else moved the camera.
-      if (snapshot && !takenOver) {
+      // Never reveal a half-loaded destination: go back to the origin behind the snapshot. Not when someone else moved
+      // the camera, a newer transition replaced this one (it starts from here), or the map is going away.
+      const superseded = this.#job !== undefined && this.#job !== job;
+      if (snapshot && !takenOver && !superseded && !this.#disposed) {
         this.#nativeJumpTo({...origin}, tag);
         await rendered(map, new AbortController().signal, performance.now() + this.#options.maxWaitMs, 'render').catch(() => {});
       }
       throw error;
     } finally {
       snapshot?.remove();
-      container.removeAttribute('aria-busy');
+      if (--this.#busy === 0) {
+        if (this.#busyBefore === null) container.removeAttribute('aria-busy'); else container.setAttribute('aria-busy', this.#busyBefore);
+      }
     }
   }
 

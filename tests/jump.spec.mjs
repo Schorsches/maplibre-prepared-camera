@@ -115,3 +115,59 @@ test('a destination tile that fails restores the origin and rejects with the err
   }, berlin);
   expect(r).toEqual({outcome: 'Error', lng: expect.closeTo(8.37, 3), snapshots: 0});
 });
+
+test('a flight started during a jump replaces it without a jump back', async ({page}) => {
+  await openAppMap(page, {delay: 600});
+  const r = await page.evaluate(async t => {
+    const jump = map.jumpToPC(t).then(() => 'resolved', e => e.name);
+    await new Promise(r => setTimeout(r, 150));
+    const flight = await map.flyToPC({center: [4.352, 50.847], zoom: 9, duration: 600});
+    return {jump: await jump, mode: flight.mode, lng: map.getCenter().lng,
+      snapshots: document.querySelectorAll('.prepared-camera-snapshot').length};
+  }, berlin);
+  expect(r).toEqual({jump: 'AbortError', mode: 'flight', lng: expect.closeTo(4.352, 3), snapshots: 0});
+});
+
+test('an app animation during the jump takes over and is never undone', async ({page}) => {
+  await openAppMap(page, {delay: 600});
+  const r = await page.evaluate(async t => {
+    const pending = map.jumpToPC(t).then(() => 'resolved', e => e.name);
+    await new Promise(r => setTimeout(r, 150));
+    map.easeTo({center: [4.352, 50.847], zoom: 9, duration: 300});
+    const outcome = await pending;
+    await new Promise(r => map.once('moveend', r));
+    await new Promise(r => setTimeout(r, 300));
+    return {outcome, lng: map.getCenter().lng};
+  }, berlin);
+  expect(r).toEqual({outcome: 'AbortError', lng: expect.closeTo(4.352, 3)});
+});
+
+test('removing the map during a jump settles it at once', async ({page}) => {
+  await openAppMap(page, {delay: 2000});
+  const r = await page.evaluate(async t => {
+    const pending = map.jumpToPC(t).then(() => 'resolved', e => e.name);
+    await new Promise(r => setTimeout(r, 150));
+    const removedAt = performance.now();
+    map.remove();
+    const outcome = await pending;
+    return {outcome, ms: performance.now() - removedAt};
+  }, berlin);
+  expect(r.outcome).toBe('AbortError');
+  expect(r.ms).toBeLessThan(500);
+});
+
+test('aria-busy stays while a newer jump runs and restores what the app had set', async ({page}) => {
+  await openAppMap(page, {delay: 400});
+  const r = await page.evaluate(async t => {
+    const container = map.getContainer();
+    container.setAttribute('aria-busy', 'false');
+    const first = map.jumpToPC(t).catch(e => e.name);
+    await new Promise(r => setTimeout(r, 100));
+    const second = map.jumpToPC({center: [4.352, 50.847], zoom: 11});
+    await first;
+    const during = container.getAttribute('aria-busy');
+    await second;
+    return {during, after: container.getAttribute('aria-busy')};
+  }, berlin);
+  expect(r).toEqual({during: 'true', after: 'false'});
+});

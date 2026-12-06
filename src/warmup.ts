@@ -20,6 +20,13 @@ const MOVEMENT = /^(move|zoom|rotate|pitch|roll)(start|end)?$/;
  * a map.once('moveend') would fire early and URL sync would flicker. MapLibre fires camera events through
  * map.fire (its camera is an evented child of the map), so the warm-up's are dropped there.
  */
+function restyle(map: LibreMap) {
+  // setLayerZoomRange with a layer's own range changes nothing but runs MapLibre's style update for the new zoom.
+  const id = map.getLayersOrder()[0], layer = id === undefined ? undefined : map.getLayer(id);
+  try { if (id !== undefined && layer) { map.setLayerZoomRange(id, layer.minzoom, layer.maxzoom); return; } } catch { /* style not loaded */ }
+  map.setRenderWorldCopies(map.getRenderWorldCopies());
+}
+
 function silence(live: LibreMap) {
   const own = Object.getOwnPropertyDescriptor(live, 'fire');
   const fire = live.fire;
@@ -27,9 +34,11 @@ function silence(live: LibreMap) {
     const type = typeof event === 'string' ? event : (event as {type?: string})?.type;
     const data = (typeof event === 'string' ? rest[0] : event) as {preparedCamera?: unknown} | undefined;
     if (data?.preparedCamera === WARMUP && type && MOVEMENT.test(type)) {
-      // MapLibre loads tiles for a new camera from its own move listeners. Setting an unchanged option runs the same
-      // update through a public method, so the warm-up still loads while listeners hear nothing.
-      if (type === 'move' || type === 'moveend' || type === 'zoom') this.setRenderWorldCopies(this.getRenderWorldCopies());
+      // MapLibre loads tiles for a new camera from its own move listeners, and on zoom also re-evaluates the style
+      // (which sources a zoom uses). Unchanged settings run the same updates through public methods, so the warm-up
+      // still loads while listeners hear nothing.
+      if (type === 'zoom') restyle(this);
+      else if (type === 'move' || type === 'moveend') this.setRenderWorldCopies(this.getRenderWorldCopies());
       return this;
     }
     return (fire as (...args: unknown[]) => LibreMap).call(this, event, ...rest);
