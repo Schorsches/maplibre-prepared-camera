@@ -25,15 +25,15 @@ test('a Fly encodes no frames, adds no overlay and never swaps the map', async (
   expect(r).toEqual({encode: 0, overlay: 0, activechange: 0, removed: [], same: true, mode: 'flight'});
 });
 
-test('Jump still announces the new map through activechange', async ({page}) => {
+test('a Jump keeps the same map and never fires activechange', async ({page}) => {
   await openFixture(page, 'delay=10');
   const r = await page.evaluate(async () => {
     let n = 0; const before = camera.map;
     camera.addEventListener('activechange', () => n++);
-    await camera.jumpTo({center: [13.405, 52.52], zoom: 11});
-    return {n, swapped: before !== camera.map};
+    const result = await camera.jumpTo({center: [13.405, 52.52], zoom: 11});
+    return {n, same: before === camera.map, mode: result.mode};
   });
-  expect(r).toEqual({n: 1, swapped: true});
+  expect(r).toEqual({n: 0, same: true, mode: 'jump'});
 });
 
 test('a prepared Fly played within the hold window starts sooner than an unprepared one', async ({page}) => {

@@ -93,7 +93,7 @@ test('an external camera move takes control without being stopped by the plugin'
   const r = await page.evaluate(async t => {
     let started = false;
     camera.addEventListener('flightprogress', e => { if (!started && e.detail.k > 0.2) { started = true;
-      setTimeout(() => camera.map.flyTo({center: [4, 51], zoom: 8, duration: 300}), 0); } });
+      setTimeout(() => camera.map.flyTo({center: [4, 51], zoom: 8, duration: 300, prepared: false}), 0); } });
     const error = await camera.flyTo(t).then(() => null, e => e.name);
     await camera.map.once('moveend');
     return {error, lng: camera.map.getCenter().lng};
@@ -102,7 +102,7 @@ test('an external camera move takes control without being stopped by the plugin'
   expect(r.lng).toBeCloseTo(4, 3);
 });
 
-test('destroy and style changes mid-flight release everything', async ({page}) => {
+test('uninstall and style changes mid-flight release everything and keep the map', async ({page}) => {
   await openFixture(page, 'delay=60');
   const r = await page.evaluate(async t => {
     const m = camera.map; let changed = false;
@@ -111,18 +111,20 @@ test('destroy and style changes mid-flight release everything', async ({page}) =
     const styleError = await camera.flyTo(t).then(() => null, e => e.name);
     const afterStyle = m.isMoving();
     const pending = camera.flyTo({center: [8.37, 49.19], zoom: 10, duration: 1600}).then(() => null, e => e.name);
-    new MutationObserver((_, o) => { if (document.querySelector('.prepared-camera-snapshot')) { o.disconnect(); camera.destroy(); } })
+    new MutationObserver((_, o) => { if (document.querySelector('.prepared-camera-snapshot')) { o.disconnect(); camera.uninstall(); } })
       .observe(m.getContainer(), {childList: true});
-    setTimeout(() => { if (document.querySelector('.maplibregl-canvas')) camera.destroy(); }, 600);
+    setTimeout(() => camera.uninstall(), 600);
     const destroyError = await pending;
     await new Promise(r => setTimeout(r, 300));
-    return {styleError, afterStyle, destroyError, nodes: document.querySelectorAll('.maplibregl-canvas, .prepared-camera-probe, .prepared-camera-snapshot').length};
+    return {styleError, afterStyle, destroyError, nodes: document.querySelectorAll('.prepared-camera-probe, .prepared-camera-snapshot').length, canvases: document.querySelectorAll('.maplibregl-canvas').length, restored: !Object.hasOwn(m, 'flyTo')};
   }, {...berlin, duration: 1600});
   console.log('teardown', JSON.stringify(r));
   expect(r.styleError).toBe('AbortError');
   expect(r.afterStyle).toBe(false);
   expect(r.destroyError).toBe('AbortError');
   expect(r.nodes).toBe(0);
+  expect(r.canvases).toBe(1);
+  expect(r.restored).toBe(true);
 });
 
 test('a drag mid-flight takes over and keeps panning the map', async ({page}) => {
