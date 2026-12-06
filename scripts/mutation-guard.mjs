@@ -11,7 +11,7 @@ const mutants = [
   {name: 'warm-up snapshot hidden', file: 'dist/warmup.js',
     find: 'z-index:1;pointer-events:none', replace: 'z-index:1;pointer-events:none;visibility:hidden'},
   {name: 'final traced pose skipped', file: 'dist/gated.js',
-    find: ' live.jumpTo({ ...poses.at(-1).camera }, options.eventData);', replace: ''},
+    find: 'live.jumpTo({ ...end, elevation: undefined }, options.eventData);', replace: ';'},
   {name: 'style change ignored', file: 'dist/index.js',
     find: "map.on('style.load', restyled);", replace: ''},
   {name: 'Jump stage context loss reported as cancellation', file: 'dist/index.js',
