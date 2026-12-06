@@ -1,8 +1,16 @@
 *{box-sizing:border-box}body{margin:0;background:#f6f7f2;color:#182f2c;font:16px/1.45 system-ui,sans-serif}
 main{width:min(980px,100%);margin:0 auto;padding:clamp(12px,3vw,32px)}
-header,form{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header{justify-content:space-between;margin-bottom:12px}h1{font-size:clamp(24px,4vw,36px);margin:0}
-a{color:#175747}#map{height:clamp(240px,58vh,600px);overflow:hidden;border:1px solid #728982;border-radius:8px}
-form{margin-top:16px;align-items:end}label{display:grid;font-size:14px;gap:3px}
-button,select{min-height:44px;background:white;color:inherit;border:1px solid #879990;border-radius:5px;font:inherit;padding:5px 13px}
-#jump,#fly{background:#154f47;color:white}button{cursor:pointer}p{margin-top:12px}
+header{margin-bottom:12px}h1{font-size:clamp(24px,4vw,36px);margin:0}.lede{margin:4px 0 0;max-width:62ch}
+code{font:0.92em ui-monospace,monospace;background:#e6ebe3;padding:1px 4px;border-radius:3px}
+#map{height:clamp(240px,55vh,600px);overflow:hidden;border:1px solid #5f746d;border-radius:8px}
+form{margin-top:12px;display:grid;gap:8px}
+fieldset{display:flex;flex-wrap:wrap;align-items:end;gap:10px;border:1px solid #c3cec7;border-radius:8px;margin:0;padding:8px 12px 12px}
+legend{font-size:14px;font-weight:600;padding:0 4px}
+label{display:grid;font-size:14px;gap:3px}label[hidden]{display:none}
+.range{display:flex;align-items:center;gap:8px;min-height:44px}input[type=range]{width:min(220px,50vw);accent-color:#154f47}output{min-width:5ch}
+button,select{min-height:44px;min-width:44px;background:#fff;color:inherit;border:1px solid #6b7f77;border-radius:5px;font:inherit;padding:5px 13px}
+button{cursor:pointer}button:disabled{cursor:not-allowed;color:#5a6863;background:#eef1ec}
+.primary{background:#154f47;color:#fff;border-color:#154f47}
+:focus-visible{outline:3px solid #b8510d;outline-offset:2px}
+#status{margin:12px 0 0;font-weight:600}.note{margin:4px 0 0;color:#3b4f4a}.note:empty{display:none}
+@media (prefers-reduced-motion:reduce){*{scroll-behavior:auto}}
