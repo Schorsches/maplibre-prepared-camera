@@ -19,7 +19,9 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
   ease: (t: number) => number, options: {maxHoldMs: number; signal: AbortSignal; eventData: object;
     onProgress: (k: number) => void; onHold: (heldMs: number, forced: boolean) => void; onTakenOver: () => void;
     /** Called once the flight has reached its end, before the final camera events fire. */
-    onFinish: () => void}): Promise<GatedFlight> {
+    onFinish: () => void;
+    /** The map's own flyTo, which the plugin may have replaced on the instance. */
+    nativeFlyTo: (options: FlyToOptions, eventData: object) => unknown}): Promise<GatedFlight> {
   const {signal, maxHoldMs} = options;
   const covered = (pose: Pose) => pose.tiles.every(({sourceId, minzoom, ids}) => ids.every(id => coverage.covered(sourceId, id, minzoom)));
   const firstAtOrAfter = (k: number) => { const i = poses.findIndex(p => p.k >= k - 1e-9); return i < 0 ? poses.length - 1 : i; };
@@ -58,7 +60,7 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
     signal.addEventListener('abort', aborted, {once: true});
     live.on('move', moved);
     live.on('moveend', ended);
-    live.flyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => {
+    options.nativeFlyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => {
       const now = performance.now(), dt = Math.min(now - last, 50);
       last = now;
       const next = Math.min(duration, virtual + dt);

@@ -5,7 +5,7 @@ const berlin = {center: [13.405, 52.52], zoom: 11};
 
 test('the audit reports holes for a plain native flight on cold tiles', async ({page}) => {
   await openFixture(page, 'delay=160');
-  const r = await audit(page, async t => { const m = camera.map; const end = m.once('moveend'); m.flyTo(t); await end; await m.once('idle'); }, {...berlin, duration: 1600}, {duration: 1600});
+  const r = await audit(page, async t => { const m = camera.map; const end = m.once('moveend'); m.flyTo({...t, prepared: false}); await end; await m.once('idle'); }, {...berlin, duration: 1600}, {duration: 1600});
   console.log('native', JSON.stringify(r));
   expect(r.framesWithHoles).toBeGreaterThan(0);
 });

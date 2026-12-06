@@ -1,5 +1,5 @@
 import {Map, addProtocol} from '/node_modules/maplibre-gl/dist/maplibre-gl.mjs';
-import {PreparedCamera} from '/dist/index.js';
+import {preparedCamera} from '/dist/index.js';
 const $ = id => document.getElementById(id);
 const query = new URLSearchParams(location.search);
 const live = query.get('style') !== 'fixture';
@@ -36,13 +36,10 @@ function transformRequest(url,type){
 const options = Object.fromEntries(['maxWaitMs','holdMs','maxHoldMs']
   .filter(key=>query.has(key)).map(key=>[key,Number(query.get(key))]));
 
-let created = 0;
-const controller = new PreparedCamera($('map'),{...options,createMap(container,camera) {
-  const fail = query.has('failStage') && created>0;
-  created++;
-  return new Map({container,style:live?'https://tiles.openfreemap.org/styles/liberty':fixture(fail),
-    ...start,...camera,transformRequest,attributionControl:live?{}:false, fadeDuration:live&&!camera?300:0, maxTileCacheSize:128});
-}});
+// The app owns its map; one line adds prepared transitions to it.
+const map = new Map({container:$('map'),style:live?'https://tiles.openfreemap.org/styles/liberty':fixture(false),
+  ...start,transformRequest,attributionControl:live?{}:false,fadeDuration:live?300:0,maxTileCacheSize:128});
+const controller = preparedCamera(map, options);
 if (live) { $('switch').href='/?style=fixture'; $('switch').textContent='Use delayed test tiles'; }
 controller.map.on('error', event => {status.textContent=event.error.message;});
 controller.map.once('idle',()=>status.textContent=live?'Ready.':'Local test tiles · '+delay+' ms delay per request. Magenta shows missing coverage.');
@@ -94,7 +91,7 @@ async function go(kind) {
       controller.cancel();
       const map=controller.map;
       const idle=map.once('idle');
-      if(kind==='jump') map.jumpTo(camera); else map.flyTo({...camera,duration:1600});
+      if(kind==='jump') map.jumpTo(camera); else map.flyTo({...camera,duration:1600,prepared:false});
       status.textContent='Moving…';
       await idle;
       if(id===action) { status.textContent='Native camera complete.'; offerReturn(); }

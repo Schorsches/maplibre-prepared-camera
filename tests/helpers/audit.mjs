@@ -84,3 +84,26 @@ export async function audit(page, action, arg, {duration} = {}) {
   if (duration) report.stretch = report.motionMs / duration;
   return {...report, value, error};
 }
+
+/**
+ * Replaces the demo with an app-owned map on #map (fixture tiles), the way an application integrates:
+ * `window.map` is the app's Map; `window.camera` is `preparedCamera(map, options)` unless install is false.
+ */
+export async function openAppMap(page, {raster = false, delay = 160, extra = {}, options = {}, install = true} = {}) {
+  await openFixture(page, 'delay=10');
+  await page.evaluate(async ([raster, delay, extra, options, install]) => {
+    const {preparedCamera} = await import('/dist/index.js');
+    const {Map} = await import('/node_modules/maplibre-gl/dist/maplibre-gl.mjs');
+    const tiles = [location.origin + '/tiles/{z}/{x}/{y}.' + (raster ? 'png' : 'pbf') + '?delay=' + delay];
+    window.appStyle = {version: 8, sources: {base: raster ? {type: 'raster', tileSize: 256, tiles} : {type: 'vector', tiles}},
+      layers: [{id: 'empty', type: 'background', paint: {'background-color': '#ee42da'}},
+        raster ? {id: 'grid', type: 'raster', source: 'base', paint: {'raster-fade-duration': 0}}
+          : {id: 'land', type: 'fill', source: 'base', 'source-layer': 'land', paint: {'fill-color': '#378571', 'fill-antialias': false}}]};
+    camera.destroy?.(); camera.uninstall?.();
+    const host = document.getElementById('map'); host.replaceChildren();
+    window.map = new Map({container: host, style: appStyle, center: [8.37, 49.19], zoom: 10, fadeDuration: 0, attributionControl: false, ...extra});
+    window.nativeFlyTo = map.flyTo;
+    window.camera = install ? preparedCamera(map, options) : {map};
+    await new Promise(r => map.once('idle', r));
+  }, [raster, delay, extra, options, install]);
+}

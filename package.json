@@ -20,7 +20,8 @@
     "test": "npm run build && playwright test",
     "demo": "npm run build && node demo/server.mjs",
     "prepack": "npm run build",
-    "mutation-guard": "npm run build && node scripts/mutation-guard.mjs"
+    "mutation-guard": "npm run build && node scripts/mutation-guard.mjs",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --lib es2022,dom --skipLibCheck tests/types/augmentation.check.ts"
   },
   "peerDependencies": {
     "maplibre-gl": "^6.21.0"
