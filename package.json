@@ -1,6 +1,6 @@
 {
   "name": "maplibre-prepared-camera",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Render a destination before revealing a MapLibre camera transition.",
   "type": "module",
   "sideEffects": false,
