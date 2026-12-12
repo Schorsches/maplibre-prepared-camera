@@ -10,7 +10,7 @@ test('the demo flies and jumps on plugin defaults and reports what the user saw'
   const status = page.locator('#status');
   await expect(status).toContainText('Local test tiles');
   await page.click('#fly');
-  await expect(status).toHaveText(/^flight · \d+ ms to motion · stretch \d\.\d\d · held \d+ ms · 0 frames with holes$/, {timeout: 20000});
+  await expect(status).toHaveText(/^flight · \d+ ms to motion · stretch \d\.\d\d · (steady|slowed to \d+ % \(\d+ ms\)) · 0 frames with holes$/, {timeout: 20000});
   const flight = await status.textContent();
   expect(Number(flight.match(/(\d+) ms to motion/)[1])).toBeLessThan(1000);
   // The demo offers Germersheim after arrival; jump back there.

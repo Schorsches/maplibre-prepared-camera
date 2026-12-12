@@ -7,6 +7,11 @@ type TileEvent = {sourceId?: string; tile?: TileLike; coord?: OverscaledTileID};
 /** MapLibre draws a missing tile from an in-memory ancestor up to this many levels coarser. */
 const MAX_UNDERZOOMING = 10;
 
+/** Whether every ideal tile of a traced pose is covered: the one test both the warm-up and the flight use. */
+export function poseCovered(pose: {tiles: readonly {sourceId: string; minzoom: number; ids: readonly OverscaledTileID[]}[]}, coverage: Coverage) {
+  return pose.tiles.every(({sourceId, minzoom, ids}) => ids.every(id => coverage.covered(sourceId, id, minzoom)));
+}
+
 /**
  * Knows which tiles the map holds in memory, from MapLibre's own tile events. A tile counts
  * as covered when it, or an ancestor MapLibre would draw in its place, has data.
