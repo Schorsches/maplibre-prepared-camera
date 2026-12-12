@@ -107,3 +107,36 @@ test("a warm repeat of a long flight stays covered when MapLibre's cache is smal
   expect(r.cold[0]).toBe(0);
   expect(r.warmClick).toBeLessThan(1000);
 });
+
+// A phone on a slow link: coarse route tiles take longer than the old 5 s warm-up deadline. The flight must wait
+// for them behind the frozen view, survive a short holdMs, and then fly as one smooth motion.
+test('slow coarse tiles on a phone: the flight starts once the route is covered and never stops or shows holes', async ({page}) => {
+  test.setTimeout(90000);
+  await page.setViewportSize({width: 390, height: 844});
+  await openAppMap(page, {delay: 20, options: {holdMs: 3000}});
+  await page.route('**/tiles/**', async route => {
+    const z = Number(/\/tiles\/(\d+)\//.exec(route.request().url())[1]);
+    if (z <= 7) await new Promise(r => setTimeout(r, 6000));
+    await route.continue();
+  });
+  const r = await page.evaluate(async () => {
+    const ks = [], progress = [];
+    camera.addEventListener('flightprogress', e => ks.push([performance.now(), e.detail.k]));
+    camera.addEventListener('flightprepare', e => progress.push(e.detail.covered / e.detail.total));
+    const result = await map.flyToPC({center: [13.405, 52.52], zoom: 11, duration: 1600});
+    const moving = ks.filter(([, k]) => k > 0 && k < 1);
+    let flat = 0, since = moving[0]?.[0];
+    for (let i = 1; i < moving.length; i++) {
+      if (moving[i][1] > moving[i - 1][1]) since = moving[i][0];
+      else flat = Math.max(flat, moving[i][0] - since);
+    }
+    return {click: Math.round(result.clickToMotionMs), held: Math.round(result.heldMs), forced: result.forcedAdvances,
+      minSpeed: result.minSpeed, flat: Math.round(flat), progress: progress.map(p => +p.toFixed(2))};
+  });
+  console.log('slow coarse phone', JSON.stringify(r));
+  expect(r.forced).toBe(0);
+  expect(r.held).toBeLessThan(100);
+  expect(r.flat).toBeLessThan(100);
+  expect(r.click).toBeGreaterThan(5000);
+  expect(r.progress.at(-1)).toBe(1);
+});

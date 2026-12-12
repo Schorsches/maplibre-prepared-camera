@@ -32,7 +32,7 @@ Open [the demo](http://127.0.0.1:4177/). The local server adds **Local test tile
 The archive includes an installable npm tarball. MapLibre is a peer dependency. The plugin ships ESM and TypeScript declarations and has no other runtime dependencies.
 
 ```sh
-npm install maplibre-gl@^6.21.0 ./maplibre-prepared-camera-0.4.0.tgz
+npm install maplibre-gl@^6.21.0 ./maplibre-prepared-camera-0.5.0.tgz
 ```
 
 ## Use it
@@ -78,7 +78,7 @@ map.flyTo({center, zoom}, {source: 'search'});
 map.on('moveend', (e) => { if (e.source === 'search') track(e); });
 ```
 
-The controller fires `flightprogress {k}` on every flight frame and `flighthold {heldMs, forced}` when a hold ends (values in `event.detail`).
+The controller fires `flightprepare {covered, total}` while the warm-up loads the route (poses covered so far, for a progress line), `flightprogress {k}` on every flight frame, and `flighthold {heldMs, forced, reason}` when the flight is back at native pace after slowing down for a late tile (values in `event.detail`).
 
 ### Prepare a search result before selection
 
@@ -109,9 +109,10 @@ Handle rejected preparation promises when starting work in the background. Abort
 | Option | Default | Effect |
 | --- | --- | --- |
 | override | true | Replace `map.flyTo` and `map.fitBounds`. `false` adds only `flyToPC` and `jumpToPC`. |
-| maxWaitMs | 5000 | Deadline for a Jump to render, and for the Fly warm-up. A warm-up that runs out of time flies anyway; the gate then holds within `maxHoldMs` and reports forced frames. |
-| maxHoldMs | 2000 | Total time one Fly may wait for coverage. Once spent, the flight continues natively and counts the frames in `forcedAdvances`. |
-| holdMs | 10000 | Lifetime of a prepared handle before playback. |
+| maxWaitMs | 5000 | Deadline for a Jump to render, and for tracing a Fly. |
+| maxPrepareMs | 15000 | Deadline for the Fly warm-up after `play()`: how long route tiles may load behind the frozen view before the flight starts. A warm-up that runs out of time flies anyway; the flight then slows down where tiles are late. |
+| maxHoldMs | 2000 | Total time one Fly may lose to slowing down for late tiles. Once spent, the flight eases back to native pace and counts uncovered frames in `forcedAdvances`. |
+| holdMs | 10000 | Lifetime of a prepared handle before `play()`. A flight that is playing never expires. |
 | readiness | idle | Jump: wait for a fresh MapLibre idle event, including fade and placement. Select render for continuously repainting styles. |
 | acceptFrame(map, view) | omitted | Jump: optional synchronous content check at the destination (`view` is `'destination'`). |
 
@@ -123,12 +124,19 @@ Handle rejected preparation promises when starting work in the background. Abort
 | durationMs | Flight duration as MapLibre resolves it (speed, curve and screenSpeed when `duration` is omitted). |
 | clickToMotionMs | From the `flyTo` or `play` call to the first camera move. |
 | stretch | Visible motion time divided by `durationMs`. |
-| heldMs | Total time the flight waited for coverage. |
-| forcedAdvances | Frames that advanced without coverage after `maxHoldMs` was spent. Nonzero means the user may have seen background. |
+| heldMs | Real time lost to slowing down for late tiles. 0 means native pace throughout. |
+| minSpeed | Lowest speed reached, from 0 (stopped) to 1 (native pace). |
+| forcedAdvances | Frames that showed a pose without coverage. Nonzero means the user may have seen background. |
 | samplesReady | Traced poses for a flight; 0 otherwise. |
 | preparationMs | Time spent in `prepare`. |
 
 **Reduced motion.** Fly behaves exactly like MapLibre's `flyTo` under the same settings, including the `reduceMotion` map option and the operating-system preference.
+
+### Changes in 0.5.0
+
+- A Fly no longer stops dead for a late tile: it slows down smoothly and speeds up again. `heldMs` now counts the time lost to slowing down, and the new `minSpeed` field gives the lowest speed.
+- The warm-up has its own deadline, `maxPrepareMs` (15 s), instead of `maxWaitMs` (5 s), and fires `flightprepare` with its progress. It loads one level above the route's apex instead of two.
+- `holdMs` no longer aborts a flight that is already playing.
 
 ### Migration from 0.3.0
 
@@ -148,10 +156,13 @@ Handle rejected preparation promises when starting work in the background. Abort
 ## How a Fly works
 
 1. **Probe.** A persistent hidden map with an empty style and the live map's size, zoom and pitch limits, bounds and projection runs the same `flyTo` to read MapLibre's duration and to detect instant cases. It then steps through the arc synchronously with `map.redraw()` and records each pose with the tiles that would cover it, per tiled source (vector and raster; not image, video, canvas or `raster-dem`).
-2. **Warm-up.** If any pose has neither its tiles nor an ancestor up to 10 levels coarser in memory, the plugin freezes a snapshot of the current view, moves the live camera to two levels above the route's apex zoom (or at most eight levels above a deeper pose, within MapLibre's placeholder reach) until every pose is covered, returns to the start and removes the snapshot. Coverage that comes only from tiles outside the start view counts as stale, for example on a repeated flight: those tiles wait in MapLibre's out-of-view cache, where only adding a tile counts as use, so the flight's own new tiles could evict them before the camera arrives, and nothing would load them again. The warm-up visits them too, which puts them back at the fresh end of the cache. A repeated flight therefore starts a little later than a first one would with everything cached (about 0.2 s instead of 0.07 s in the CI benchmark), but it stays covered.
-3. **Gated flight.** Native `flyTo` runs with an easing on a virtual clock. The clock advances only while every traced pose up to the next frame is covered, so a late tile slows the flight instead of showing background. The final traced pose is applied at the end, so a resize mid-flight doesn't shift the endpoint.
+2. **Warm-up.** If any pose has neither its tiles nor an ancestor up to 10 levels coarser in memory, the plugin freezes a snapshot of the current view, moves the live camera to one level above the route's apex zoom (or at most eight levels above a deeper pose, within MapLibre's placeholder reach) until every pose is covered, returns to the start and removes the snapshot. Coverage that comes only from tiles outside the start view counts as stale, for example on a repeated flight: those tiles wait in MapLibre's out-of-view cache, where only adding a tile counts as use, so the flight's own new tiles could evict them before the camera arrives, and nothing would load them again. The warm-up visits them too, which puts them back at the fresh end of the cache. A repeated flight therefore starts a little later than a first one would with everything cached (about 0.2 s instead of 0.07 s in the CI benchmark), but it stays covered.
+   The warm-up waits up to `maxPrepareMs` for the route's tiles, behind the frozen view, and `flightprepare` reports progress. One level, not more: coarser vector tiles are not cheaper (an OpenFreeMap z3 tile is about 550 KB, a z5 tile about 300 KB).
+3. **Paced flight.** Native `flyTo` runs with an easing on a virtual clock whose speed a governor sets. It looks one second of flight ahead: when a traced pose there is not covered yet, it eases down so it could stop before that pose, and eases back up once the tile arrives. Speed changes at most from full to zero in 400 ms, so the flight stays one smooth motion and never stops dead or jumps. The final traced pose is applied at the end, so a resize mid-flight doesn't shift the endpoint.
 
-**What "no holes" means.** Every ideal tile of every pose, or an ancestor within MapLibre's placeholder range, holds data in the live map's memory. Tiles MapLibre has evicted from its cache don't count. A cache too small to hold even the warm-up's own tiles can still cost coverage; `forcedAdvances` reports it. MapLibre sizes that cache from the viewport and its `maxTileCacheZoomLevels` map option (default 5); a `maxTileCacheSize` option can only make it smaller. If coverage can't be reached within `maxHoldMs`, `forcedAdvances` says so. Empty vector tiles (a provider-level 404 that MapLibre treats as empty data) and deliberately transparent layers are not detected. The demo turns HTTP tile errors into source errors through a protocol handler.
+**Phones and slow networks.** Coarse route tiles can take many seconds on a slow mobile link. The plugin waits for them before the flight starts, so the wait is up front, behind the frozen view, instead of in the middle of the flight. Show the `flightprepare` progress if it may take long. In an emulated slow phone link (400 ms latency, 200 KB/s, 4x CPU) against OpenFreeMap, a cold Germersheim to Berlin flight now starts after 9 to 15 s and flies at native pace throughout. 0.4.0 started after 5 s and then stopped mid-flight for 2 s.
+
+**What "no holes" means.** Every ideal tile of every pose, or an ancestor within MapLibre's placeholder range, holds data in the live map's memory. Tiles MapLibre has evicted from its cache don't count. A cache too small to hold even the warm-up's own tiles can still cost coverage; `forcedAdvances` reports it. MapLibre sizes that cache from the viewport and its `maxTileCacheZoomLevels` map option (default 5); a `maxTileCacheSize` option can only make it smaller. If coverage can't be reached within `maxPrepareMs` and `maxHoldMs`, `forcedAdvances` says so. So does a tile lost less than about 70 ms of flight ahead: the flight would have to stop dead to avoid it, and it passes smoothly instead. Empty vector tiles (a provider-level 404 that MapLibre treats as empty data) and deliberately transparent layers are not detected. The demo turns HTTP tile errors into source errors through a protocol handler.
 
 ## Reproduce the tests
 

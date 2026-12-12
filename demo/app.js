@@ -37,7 +37,7 @@ const transformRequest = (url, type) => ({url: type === 'Tile' && (url.startsWit
   (mode === 'fixture' && url.startsWith(location.origin + '/tiles/'))) ? checked + '://' + url : url});
 if (mode === 'offline') { setDelay(delay); installSlowTiles(addProtocol); }
 
-const options = Object.fromEntries(['maxWaitMs', 'holdMs', 'maxHoldMs'].filter(k => query.has(k)).map(k => [k, Number(query.get(k))]));
+const options = Object.fromEntries(['maxWaitMs', 'maxPrepareMs', 'holdMs', 'maxHoldMs'].filter(k => query.has(k)).map(k => [k, Number(query.get(k))]));
 const map = new Map({container: $('map'), ...start, transformRequest, maxTileCacheSize: 128,
   style: live ? 'https://tiles.openfreemap.org/styles/liberty' : mode === 'offline' ? slowStyle() : fixture(),
   attributionControl: live ? {} : false, fadeDuration: live ? 300 : 0});
@@ -67,7 +67,10 @@ map.once('idle', () => say(live ? 'Ready.' : mode === 'offline'
   : 'Local test tiles · ' + delay + ' ms delay per request. Magenta shows missing coverage.'));
 const flying = () => { if (status.textContent !== 'Flying…') say('Flying…'); };
 const forced = ({detail}) => { if (detail.forced) say('Flying without full coverage…'); };
-function listen(c) { c.addEventListener('flightprogress', flying); c.addEventListener('flighthold', forced); }
+const loading = ({detail}) => say('Loading the route · ' + Math.round(100 * detail.covered / detail.total) + ' %');
+function listen(c) {
+  c.addEventListener('flightprepare', loading); c.addEventListener('flightprogress', flying); c.addEventListener('flighthold', forced);
+}
 listen(controller);
 
 const prepared = () => $('engine').value === 'Prepared';
@@ -94,8 +97,9 @@ const holes = () => {
 function offerReturn() { $('place').value = $('place').value === '2' ? '0' : '2'; }
 function describe(r) {
   if (r.mode !== 'flight') return r.mode + ' · ' + Math.round(r.preparationMs) + ' ms preparation';
-  return 'flight · ' + Math.round(r.clickToMotionMs) + ' ms to motion · stretch ' + r.stretch.toFixed(2) + ' · held ' +
-    Math.round(r.heldMs) + ' ms' + (r.forcedAdvances ? ' · ' + r.forcedAdvances + ' frames without coverage' : '');
+  return 'flight · ' + Math.round(r.clickToMotionMs) + ' ms to motion · stretch ' + r.stretch.toFixed(2) +
+    (r.minSpeed < 1 ? ' · slowed to ' + Math.round(100 * r.minSpeed) + ' % (' + Math.round(r.heldMs) + ' ms)' : ' · steady') +
+    (r.forcedAdvances ? ' · ' + r.forcedAdvances + ' frames without coverage' : '');
 }
 // Resolves when the camera has arrived and its tiles are drawn. Warm-up moves of a prepared
 // flight are silent, so the first moveend is the arrival.

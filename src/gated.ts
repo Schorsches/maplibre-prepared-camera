@@ -1,19 +1,25 @@
 import type {FlyToOptions, Map as LibreMap} from 'maplibre-gl';
-import type {Coverage} from './coverage.js';
+import {poseCovered, type Coverage} from './coverage.js';
+import {govern, LOOKAHEAD_MS, startGovernor} from './governor.js';
 import type {Pose} from './probe.js';
 
 export interface GatedFlight {
   firstMoveAt: number;
   lastMoveAt: number;
+  /** Real time lost to slowing down for late tiles: the sum of (1 - speed) over the flight's frames. */
   heldMs: number;
+  /** Frames that showed a pose without coverage. */
   forcedAdvances: number;
+  /** Lowest speed reached, 0 to 1. */
+  minSpeed: number;
 }
 
 /**
- * Runs MapLibre's own flyTo on the visible map with a virtual clock: progress advances only
- * while every traced pose up to the next one is covered, so a late tile slows the flight
- * instead of showing background. Holds share a budget of maxHoldMs per flight; once it is spent, the
- * flight advances without coverage and counts each such frame in forcedAdvances.
+ * Runs MapLibre's own flyTo on the visible map with a virtual clock whose speed a governor sets: when a
+ * traced pose within the lookahead is not covered yet, the flight eases down so it can stop before it,
+ * and eases back up once the tile arrives. Speed never jumps, so the flight stays one smooth motion.
+ * Slowing down costs time from a budget of maxHoldMs per flight; once it is spent, the flight eases back
+ * to native pace and counts each frame that shows a pose without coverage in forcedAdvances.
  */
 export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number, poses: readonly Pose[], coverage: Coverage,
   ease: (t: number) => number, options: {maxHoldMs: number; signal: AbortSignal; eventData: object;
@@ -23,16 +29,37 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
     /** The map's own flyTo, which the plugin may have replaced on the instance. */
     nativeFlyTo: (options: FlyToOptions, eventData: object) => unknown}): Promise<GatedFlight> {
   const {signal, maxHoldMs} = options;
-  const covered = (pose: Pose) => pose.tiles.every(({sourceId, minzoom, ids}) => ids.every(id => coverage.covered(sourceId, id, minzoom)));
+  const covered = (pose: Pose) => poseCovered(pose, coverage);
   const firstAtOrAfter = (k: number) => { const i = poses.findIndex(p => p.k >= k - 1e-9); return i < 0 ? poses.length - 1 : i; };
+  const progress = (t: number) => t >= duration ? 1 : ease(t / duration);
+  /**
+   * Traced-flight milliseconds from virtual time v to the start of the first segment that ends at an uncovered pose
+   * within the lookahead, or Infinity: a frame inside that segment would show the uncovered pose's tiles.
+   */
+  const gapFrom = (v: number) => {
+    const horizon = Math.min(duration, v + LOOKAHEAD_MS);
+    for (let i = firstAtOrAfter(progress(v)), end = firstAtOrAfter(progress(horizon)); i <= end; i++) {
+      if (covered(poses[i]!)) continue;
+      const edge = i > 0 ? poses[i - 1]!.k : 0;
+      if (edge <= progress(v) + 1e-9) return 0;
+      // The easing is monotonic: find when the flight reaches the segment's start.
+      let lo = v, hi = horizon;
+      for (let n = 0; n < 20 && hi - lo > 0.5; n++) { const mid = (lo + hi) / 2; if (progress(mid) >= edge - 1e-9) hi = mid; else lo = mid; }
+      return lo - v;
+    }
+    return Infinity;
+  };
   return new Promise((resolve, reject) => {
     signal.throwIfAborted();
-    let virtual = 0, k = 0, last = performance.now(), holdStart = 0;
-    const out: GatedFlight = {firstMoveAt: 0, lastMoveAt: 0, heldMs: 0, forcedAdvances: 0};
+    let virtual = 0, k = 0, last = performance.now(), episode = 0, episodeForced = false;
+    let pace = startGovernor(gapFrom(0), maxHoldMs);
+    const out: GatedFlight = {firstMoveAt: 0, lastMoveAt: 0, heldMs: 0, forcedAdvances: 0, minSpeed: pace.speed};
     let done = false;
     // A resize mid-flight shifts MapLibre's own endpoint, so the traced final pose is applied last.
     const finish = () => {
-      done = true; cleanup(); options.onFinish();
+      done = true; cleanup();
+      if (episode > 0) options.onHold(episode, episodeForced);
+      options.onFinish();
       live.stop();
       // Only when the endpoint moved (a resize mid-flight): every extra camera change is another moveend for listeners.
       const end = poses.at(-1)!.camera, now = live.getCenter();
@@ -63,17 +90,18 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
     options.nativeFlyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => {
       const now = performance.now(), dt = Math.min(now - last, 50);
       last = now;
-      const next = Math.min(duration, virtual + dt);
-      const candidate = next >= duration ? 1 : ease(next / duration);
+      const before = pace.lostMs;
+      pace = govern(pace, dt, gapFrom(virtual), maxHoldMs);
+      const next = Math.min(duration, virtual + pace.speed * dt);
+      const candidate = progress(next);
       let ok = true;
       for (let i = firstAtOrAfter(k), end = firstAtOrAfter(candidate); ok && i <= end; i++) ok = covered(poses[i]!);
-      const holding = holdStart ? now - holdStart : 0;
-      const forced = !ok && out.heldMs + holding >= maxHoldMs;
-      if (ok || forced) {
-        if (holdStart) { out.heldMs += holding; holdStart = 0; options.onHold(holding, forced); }
-        if (forced) out.forcedAdvances++;
-        virtual = next; k = candidate;
-      } else if (!holdStart) holdStart = now;
+      if (candidate > k && !ok) { out.forcedAdvances++; if (pace.speed < 1) episodeForced = true; }
+      // A slowdown episode lasts while the flight runs below native pace; report it once it is back.
+      if (pace.speed < 1) episode += pace.lostMs - before;
+      else if (episode > 0) { options.onHold(episode, episodeForced); episode = 0; episodeForced = false; }
+      out.heldMs = pace.lostMs; out.minSpeed = pace.minSpeed;
+      virtual = next; k = candidate;
       return k;
     }}, options.eventData);
   });
