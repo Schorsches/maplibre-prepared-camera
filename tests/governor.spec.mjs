@@ -27,6 +27,8 @@ test('the flight stops before a late tile and resumes smoothly once it arrives',
   expect(stop).toBeGreaterThan(0);
   expect(Math.max(...positions.slice(0, arrives))).toBeLessThanOrEqual(gap);
   expect(speeds.at(-1)).toBe(1);
+  // Speeding up again is as gradual as a normal stop.
+  for (let i = stop + 1; i < speeds.length; i++) expect(speeds[i] - speeds[i - 1]).toBeLessThanOrEqual(ACCEL * 1000 / 60 + 1e-9);
 });
 
 test('a clear lookahead keeps native pace and loses no time', () => {

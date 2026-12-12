@@ -10,8 +10,6 @@ import {freeze} from './snapshot.js';
  * tiles: an OpenFreeMap z3 tile is about 550 KB, a z5 tile about 300 KB, so one level keeps the bytes down.
  */
 const WARM_LEVELS = 1;
-/** Rounds of visits: one, plus re-visits for poses whose tiles were evicted meanwhile. */
-const PASSES = 3;
 /** Time the return to the start may take past the deadline, so the reveal never shows holes. */
 const RETURN_MS = 3000;
 /** A warm view at most this many levels above a pose still yields an ancestor MapLibre draws (its limit is 10). */
@@ -63,9 +61,6 @@ function silence(live: LibreMap) {
  * out-of-view cache, an LRU in which only adding a tile counts as use, so the flight's own new
  * tiles can evict them before the camera gets there (and nothing would request them again).
  * Visiting their warm view re-adds them at the fresh end of the cache, as on a first flight.
- *
- * Done means what the flight checks: once back at the start, every pose passes poseCovered against
- * live memory. Poses that lost their tiles meanwhile are visited again, within the deadline.
  */
 export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, poses: readonly Pose[], signal: AbortSignal,
   deadline: number, eventData: object = {}, onProgress: (covered: number, total: number) => void = () => {}) {
@@ -121,43 +116,28 @@ export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, p
     // The start view's tiles were on screen moments ago, so this is quick; a few seconds past the deadline at most.
     if (!signal.aborted) await settle(Math.max(deadline, performance.now() + RETURN_MS)).catch(error => { if (!(error instanceof TransitionTimeout)) throw error; });
   };
-  let outOfTime = false;
   try {
     report();
-    for (let pass = 0; pass < PASSES && !outOfTime; pass++) {
-      if (pass > 0) {
-        // Re-visit only what the flight would find uncovered now.
-        const lost = poses.filter(pose => !poseCovered(pose, coverage));
-        if (lost.length === 0) break;
-        for (const pose of lost) settled.delete(pose);
-        known.clear();
-      }
-      const visited = views;
-      for (const pose of poses) {
-        if (!poses.some(pending)) break;
-        if (!pending(pose)) continue;
-        // Deep poses far below the apex get their own, finer warm view so an ancestor stays within reach.
-        const view = {...pose.camera, zoom: Math.max(base, pose.camera.zoom - REACH), elevation: undefined};
-        const tiles = probe.tilesAt(live, view, layers), needed = staleSources(pose);
-        // Below a layer's minzoom the warm view loads nothing for that source; a first flight couldn't warm it either.
-        if (!tiles.some(({sourceId, ids}) => ids.length > 0 && needed.includes(sourceId))) { settled.add(pose); continue; }
-        live.jumpTo(view, tag);
-        away = true;
-        views++;
-        try { await settle(deadline); }
-        catch (error) { if (error instanceof TransitionTimeout) { outOfTime = true; break; } throw error; }
-        touch(tiles);
-        if (pending(pose)) settled.add(pose);
-        report();
-      }
-      if (views === visited) break;
-      await back();
+    for (const pose of poses) {
+      if (!poses.some(pending)) break;
+      if (!pending(pose)) continue;
+      // Deep poses far below the apex get their own, finer warm view so an ancestor stays within reach.
+      const view = {...pose.camera, zoom: Math.max(base, pose.camera.zoom - REACH), elevation: undefined};
+      const tiles = probe.tilesAt(live, view, layers), needed = staleSources(pose);
+      // Below a layer's minzoom the warm view loads nothing for that source; a first flight couldn't warm it either.
+      if (!tiles.some(({sourceId, ids}) => ids.length > 0 && needed.includes(sourceId))) { settled.add(pose); continue; }
+      live.jumpTo(view, tag);
+      away = true;
+      views++;
+      try { await settle(deadline); }
+      catch (error) { if (error instanceof TransitionTimeout) break; throw error; }
+      touch(tiles);
+      if (pending(pose)) settled.add(pose);
       report();
-      if (performance.now() >= deadline) break;
     }
   } finally {
     // Also when aborted or failed: the camera is back at its start before the snapshot goes.
-    try { if (away) await back(); }
+    try { if (away) { await back(); report(); } }
     finally { snapshot.remove(); restore(); }
   }
   return {views};

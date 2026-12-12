@@ -27,7 +27,7 @@ const mutants = [
   {name: 'probe ignores the live map limits', file: 'dist/probe.js',
     find: '    #sync(live) {', replace: '    #sync(live) { return;'},
   {name: 'warm-up timeout rejects the Fly', file: 'dist/warmup.js',
-    find: 'if (error instanceof TransitionTimeout) {\n                        outOfTime = true;', replace: 'if (false) {\n                        outOfTime = true;'},
+    find: 'if (error instanceof TransitionTimeout)\n                    break;', replace: 'if (false) break;'},
   {name: 'map.flyTo not replaced', file: 'dist/index.js',
     find: "define('flyTo', (camera, eventData) => {", replace: "void ('flyTo', (camera, eventData) => {"},
   {name: 'map.fitBounds not replaced', file: 'dist/index.js',
@@ -65,8 +65,6 @@ const mutants = [
     find: '            clearTimeout(job.expiry);', replace: ''},
   {name: 'warm-up keeps the short Jump deadline', file: 'dist/index.js',
     find: 'performance.now() + this.#options.maxPrepareMs, eventData', replace: 'performance.now() + this.#options.maxWaitMs, eventData'},
-  {name: 'warm-up skips the verification passes', file: 'dist/warmup.js',
-    find: 'const PASSES = 3;', replace: 'const PASSES = 1;'},
 ];
 
 const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs', 'tests/jump.spec.mjs', 'tests/review.spec.mjs', 'tests/attach.spec.mjs', 'tests/governor.spec.mjs'];
