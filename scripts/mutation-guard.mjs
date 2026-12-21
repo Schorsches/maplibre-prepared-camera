@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 
 const mutants = [
   {name: 'coverage gate disabled', file: 'dist/gated.js',
-    find: 'const covered = (pose) => pose.tiles', replace: 'const covered = (pose) => true || pose.tiles'},
+    find: 'const covered = (pose) => poseCovered(pose, coverage);', replace: 'const covered = (pose) => true;'},
   {name: 'warm-up skipped', file: 'dist/warmup.js',
     find: 'if (!poses.some(pending))\n        return { views: 0 };', replace: 'return { views: 0 };'},
   {name: 'warm-up trusts stale cached coverage', file: 'dist/warmup.js',
@@ -59,9 +59,15 @@ const mutants = [
     find: 'try {\n                        this.#nativeFlyTo(plain, eventData);', replace: 'try {'},
   {name: "a jump clears the app's own aria-busy", file: 'dist/index.js',
     find: "if (this.#busyBefore === null)", replace: 'if (true)'},
+  {name: 'speed jumps instead of easing', file: 'dist/governor.js',
+    find: 'Math.min(target, state.speed + ACCEL * dt) : Math.max(target, state.speed - brake * dt)', replace: 'target : target'},
+  {name: 'prepared expiry aborts a playing flight', file: 'dist/index.js',
+    find: '            clearTimeout(job.expiry);', replace: ''},
+  {name: 'warm-up keeps the short Jump deadline', file: 'dist/index.js',
+    find: 'performance.now() + this.#options.maxPrepareMs, eventData', replace: 'performance.now() + this.#options.maxWaitMs, eventData'},
 ];
 
-const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs', 'tests/jump.spec.mjs', 'tests/review.spec.mjs', 'tests/attach.spec.mjs'];
+const specs = process.argv.length > 2 ? process.argv.slice(2) : ['tests/audit.spec.mjs', 'tests/gated-fly.spec.mjs', 'tests/fly-lifecycle.spec.mjs', 'tests/jump.spec.mjs', 'tests/review.spec.mjs', 'tests/attach.spec.mjs', 'tests/governor.spec.mjs'];
 let applicable = 0, survivors = [];
 for (const m of mutants) {
   let original;

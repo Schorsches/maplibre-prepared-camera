@@ -69,7 +69,7 @@ test('a flight from continent to street level flies instead of timing out in the
 });
 
 test('a warm-up that runs out of time flies anyway and reports what it could not cover', async ({page}) => {
-  await custom(page, {delay: 2500, options: {maxWaitMs: 800, maxHoldMs: 600}});
+  await custom(page, {delay: 2500, options: {maxPrepareMs: 800, maxHoldMs: 600}});
   const r = await audit(page, async () => {
     const result = await camera.flyTo({center: [13.405, 52.52], zoom: 11, duration: 1200});
     return {mode: result.mode, forced: result.forcedAdvances, lng: camera.map.getCenter().lng, snapshots: document.querySelectorAll('.prepared-camera-snapshot').length};

@@ -33,15 +33,20 @@ export type CameraRequest =
 export interface PreparedCameraMapOptions {
   /** Replace map.flyTo on this map instance, so existing calls, fitBounds and controls fly prepared. Default true. */
   override?: boolean;
-  /** Deadline for Jump readiness and for the Fly warm-up, in milliseconds. Default 5000. */
+  /** Deadline for Jump readiness and for tracing a Fly, in milliseconds. Default 5000. */
   maxWaitMs?: number;
+  /**
+   * Deadline for a Fly's warm-up after play(), in milliseconds: the time coarse route tiles may take to load behind
+   * the frozen view before the flight starts anyway. Default 15000.
+   */
+  maxPrepareMs?: number;
   /** Maximum lifetime of an unplayed, already prepared transition. Default 10000. */
   holdMs?: number;
   /** Jump: use render for continuously repainting maps; idle otherwise includes placement and fading. */
   readiness?: 'idle' | 'render';
   /** Jump: optional content check at the destination, evaluated at MapLibre idle. */
   acceptFrame?: AcceptFrame;
-  /** Total time one flight may wait for coverage before it continues without it, in milliseconds. Default 2000. */
+  /** Total time one flight may lose to slowing down for coverage before it returns to native pace, in milliseconds. Default 2000. */
   maxHoldMs?: number;
 }
 
@@ -57,10 +62,12 @@ export interface TransitionResult {
   clickToMotionMs?: number;
   /** Flights: visible motion time divided by the requested duration. */
   stretch?: number;
-  /** Flights: total time the flight waited for coverage. */
+  /** Flights: real time lost to slowing down for late tiles (0 means native pace throughout). */
   heldMs?: number;
-  /** Flights: frames that advanced without coverage after the maxHoldMs budget was spent. */
+  /** Flights: frames that showed a pose without coverage. Nonzero means the user may have seen background. */
   forcedAdvances?: number;
+  /** Flights: lowest speed reached, from 0 (stopped) to 1 (native pace). */
+  minSpeed?: number;
 }
 
 export interface PreparedTransition {
@@ -80,7 +87,7 @@ declare module 'maplibre-gl' {
 
 const PLAY = Symbol('play');
 type InternalTransition = PreparedTransition & {[PLAY]?: (calledAt: number) => Promise<TransitionResult>};
-type Job = {kind: 'fly' | 'jump'; controller: AbortController; flying: boolean; clean: (() => void)[]};
+type Job = {kind: 'fly' | 'jump'; controller: AbortController; flying: boolean; clean: (() => void)[]; expiry?: ReturnType<typeof setTimeout>};
 type Settings = Required<Omit<PreparedCameraMapOptions, 'acceptFrame'>> & Pick<PreparedCameraMapOptions, 'acceptFrame'>;
 const abortError = (reason: string) => new DOMException(reason, 'AbortError');
 const installed = new WeakSet<LibreMap>();
@@ -114,6 +121,7 @@ function settings(options: PreparedCameraMapOptions): Settings {
   if (!['idle', 'render'].includes(readiness)) throw new RangeError('readiness');
   return {override: options.override ?? true, readiness, acceptFrame: options.acceptFrame,
     maxWaitMs: numberOption(options.maxWaitMs ?? 5000, 1, 120000, 'maxWaitMs'),
+    maxPrepareMs: numberOption(options.maxPrepareMs ?? 15000, 1, 120000, 'maxPrepareMs'),
     holdMs: numberOption(options.holdMs ?? 10000, 1, 120000, 'holdMs'),
     maxHoldMs: numberOption(options.maxHoldMs ?? 2000, 0, 60000, 'maxHoldMs')};
 }
@@ -268,7 +276,7 @@ export class PreparedCameraController extends EventTarget {
     external?.addEventListener('abort', externalAbort, {once: true});
     job.clean.push(() => external?.removeEventListener('abort', externalAbort));
     const started = performance.now();
-    const expiry = setTimeout(() => this.#abort(job, abortError('The prepared transition expired')), this.#options.holdMs);
+    const expiry = job.expiry = setTimeout(() => this.#abort(job, abortError('The prepared transition expired')), this.#options.holdMs);
     job.clean.push(() => clearTimeout(expiry));
     const container = map.getContainer();
     // Touch, wheel or keys end a Fly at any stage, also mid-flight, and discard a Jump not yet played,
@@ -386,6 +394,8 @@ export class PreparedCameraController extends EventTarget {
     let played: Promise<TransitionResult> | undefined;
     const play = async (calledAt: number): Promise<TransitionResult> => {
       signal.throwIfAborted();
+      // holdMs limits how long a prepared flight may wait for play(), not how long it may take once played.
+      clearTimeout(job.expiry);
       stopOriginWatch();
       const map = this.map;
       job.flying = true;
@@ -398,12 +408,13 @@ export class PreparedCameraController extends EventTarget {
       map.on('movestart', interrupted);
       map.on('style.load', restyled);
       job.clean.push(() => { map.off('movestart', interrupted); map.off('style.load', restyled); });
-      await warmUp(map, this.#coverage, this.#probe!, poses, signal, performance.now() + this.#options.maxWaitMs, eventData);
+      await warmUp(map, this.#coverage, this.#probe!, poses, signal, performance.now() + this.#options.maxPrepareMs, eventData,
+        (covered, total) => this.dispatchEvent(new CustomEvent('flightprepare', {detail: {covered, total}})));
       const flight = await flyGated(map, camera, duration, poses, this.#coverage, ease, {maxHoldMs, signal,
         eventData: {...eventData, preparedCamera: FLIGHT},
         nativeFlyTo: this.#nativeFlyTo,
         onProgress: k => this.dispatchEvent(new CustomEvent('flightprogress', {detail: {k}})),
-        onHold: (heldMs, forced) => this.dispatchEvent(new CustomEvent('flighthold', {detail: {heldMs, forced}})),
+        onHold: (heldMs, forced) => this.dispatchEvent(new CustomEvent('flighthold', {detail: {heldMs, forced, reason: 'late-tile'}})),
         // Whoever ended our segment owns the camera now. A camera call made inside a MapLibre event listener
         // is already scheduled when our moveend arrives, so stopping here would cut it off.
         onTakenOver: () => { job.flying = false; this.#abort(job, abortError('The camera was moved')); },
@@ -411,7 +422,7 @@ export class PreparedCameraController extends EventTarget {
         onFinish: () => this.#settle(job)});
       this.#settle(job);
       return Object.freeze({...prepared, clickToMotionMs: flight.firstMoveAt - calledAt,
-        stretch: (flight.lastMoveAt - flight.firstMoveAt) / duration, heldMs: flight.heldMs, forcedAdvances: flight.forcedAdvances});
+        stretch: (flight.lastMoveAt - flight.firstMoveAt) / duration, heldMs: flight.heldMs, forcedAdvances: flight.forcedAdvances, minSpeed: flight.minSpeed});
     };
     const run = (calledAt: number) => played ??= play(calledAt).catch(error => { this.#abort(job, error); throw error; });
     return {result: prepared, cancel: () => this.#abort(job, abortError('Transition cancelled')),

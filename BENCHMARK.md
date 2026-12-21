@@ -1,6 +1,6 @@
 # Prepared Camera measurements
 
-The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.4.0 (including the warm-run fix) on 6 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
+The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.5.0 on 12 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
 
 ## CI: local fixture, cold cache
 
@@ -23,16 +23,29 @@ Stretch is visible motion time divided by the requested duration. "Click to firs
 
 | Route | Run | Click to motion | Duration | Stretch | Held | Forced | Frames | Missed | Peak JS heap |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| short | cold | 365 ms | 1761 ms | 0.99 | 0 | 0 | 106 | 0 | 10.5 MiB |
-| short | warm | 150 ms | 1761 ms | 1.00 | 0 | 0 | 107 | 0 | 11.5 MiB |
-| medium | cold | 416 ms | 4465 ms | 1.00 | 0 | 0 | 268 | 1 | 17.7 MiB |
-| medium | warm | 200 ms | 4465 ms | 1.00 | 0 | 0 | 268 | 1 | 18.6 MiB |
-| long | cold | 483 ms | 5377 ms | 1.00 | 0 | 0 | 322 | 1 | 26.7 MiB |
-| long | warm | 233 ms | 5409 ms | 1.00 | 0 | 0 | 325 | 2 | 28.6 MiB |
-| pitched | cold | 433 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 2 | 29.7 MiB |
-| pitched | warm | 383 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 34.1 MiB |
-| globe | cold | 465 ms | 6914 ms | 1.00 | 0 | 0 | 415 | 1 | 36.2 MiB |
-| globe | warm | 399 ms | 6862 ms | 1.00 | 0 | 0 | 412 | 1 | 36.5 MiB |
+| short | cold | 349 ms | 1761 ms | 0.99 | 0 | 0 | 106 | 0 | 11.0 MiB |
+| short | warm | 133 ms | 1761 ms | 1.00 | 0 | 0 | 106 | 0 | 11.6 MiB |
+| medium | cold | 383 ms | 4492 ms | 1.00 | 0 | 0 | 270 | 0 | 17.9 MiB |
+| medium | warm | 167 ms | 4465 ms | 1.00 | 0 | 0 | 268 | 0 | 19.1 MiB |
+| long | cold | 383 ms | 5377 ms | 1.00 | 0 | 0 | 323 | 0 | 27.9 MiB |
+| long | warm | 167 ms | 5377 ms | 1.00 | 0 | 0 | 323 | 0 | 29.3 MiB |
+| pitched | cold | 398 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 26.2 MiB |
+| pitched | warm | 350 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 35.0 MiB |
+| globe | cold | 416 ms | 6862 ms | 1.00 | 0 | 0 | 412 | 1 | 36.2 MiB |
+| globe | warm | 399 ms | 6862 ms | 1.00 | 0 | 0 | 413 | 1 | 37.4 MiB |
+
+Medians of 10 consecutive runs with 0.5.0 on 12 December 2026. No run held or forced a frame on any route; click to motion ranged from 332 to 449 ms cold and 133 to 431 ms warm.
+
+## Emulated phone on a slow link
+
+Chromium phone emulation (390 x 844 at device pixel ratio 3, touch), CPU throttled 4x, network throttled to 400 ms latency and 200 KB/s, live OpenFreeMap tiles, the demo's Germersheim to Berlin flight and back, 4 flights in a row. This is an emulation in the same container, not a real device.
+
+| Version | Click to motion | Held | Forced frames | Lowest speed |
+| --- | ---: | ---: | ---: | ---: |
+| 0.4.0 | 7.2 to 10.3 s | 2023 to 2075 ms on every flight | 21 to 34 | stopped |
+| 0.5.0 | 0.8 to 14.8 s (first flight longest) | 0 | 0 | native pace throughout |
+
+In 0.4.0 the warm-up's coarse tiles (an OpenFreeMap z3 tile is about 550 KB) took 21 to 28 s to load, so the 5 s warm-up deadline cancelled them and the flight stopped dead mid-route. 0.5.0 waits for the route behind the frozen view (up to `maxPrepareMs`, 15 s), warms one level above the apex instead of two, and slows down smoothly instead of stopping if a tile is still late.
 
 **Warm runs re-touch cached coverage.** Before this change a warm run skipped the warm-up whenever every pose was covered at the start (about 66 ms to motion). The coarse tiles providing that coverage sit at the old end of MapLibre's out-of-view cache (30 tiles at 720 x 540), so in about 1 of 10 runs the flight's own tiles evicted one before the camera got there, and the `long` warm row held the full 2000 ms and forced 14 to 18 frames. The warm-up now also visits coverage that rests on tiles outside the start view. 25 consecutive benchmark runs afterwards: no hold and no forced frame on any route, `long` warm at 167 to 233 ms to motion. `tests/gated-fly.spec.mjs` reproduces the old stall deterministically with `maxTileCacheSize: 20`.
 

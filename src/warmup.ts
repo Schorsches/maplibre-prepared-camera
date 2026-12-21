@@ -1,12 +1,17 @@
 import type {Map as LibreMap} from 'maplibre-gl';
 import {observe, TransitionTimeout} from './readiness.js';
 import {readCamera} from './flight.js';
-import type {Coverage} from './coverage.js';
+import {poseCovered, type Coverage} from './coverage.js';
 import {drawnLayers, type Pose, type Probe} from './probe.js';
 import {freeze} from './snapshot.js';
 
-/** How many zoom levels below the route's lowest zoom the warm-up loads. */
-const WARM_LEVELS = 2;
+/**
+ * How many zoom levels below the route's lowest zoom the warm-up loads. Coarser is not cheaper for vector
+ * tiles: an OpenFreeMap z3 tile is about 550 KB, a z5 tile about 300 KB, so one level keeps the bytes down.
+ */
+const WARM_LEVELS = 1;
+/** Time the return to the start may take past the deadline, so the reveal never shows holes. */
+const RETURN_MS = 3000;
 /** A warm view at most this many levels above a pose still yields an ancestor MapLibre draws (its limit is 10). */
 const REACH = 8;
 export const WARMUP = 'warmup';
@@ -58,7 +63,7 @@ function silence(live: LibreMap) {
  * Visiting their warm view re-adds them at the fresh end of the cache, as on a first flight.
  */
 export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, poses: readonly Pose[], signal: AbortSignal,
-  deadline: number, eventData: object = {}) {
+  deadline: number, eventData: object = {}, onProgress: (covered: number, total: number) => void = () => {}) {
   const tag = {...eventData, preparedCamera: WARMUP};
   // Tile keys per source that are on screen or were just re-added to the cache.
   const fresh = new Map<string, Set<string>>();
@@ -98,11 +103,21 @@ export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, p
   }, () => live.triggerRepaint());
   const apex = poses.reduce((a, b) => b.camera.zoom < a.camera.zoom ? b : a);
   const base = Math.max(0, apex.camera.zoom - WARM_LEVELS);
-  const returnBudget = Math.max(0, deadline - performance.now());
   let views = 0;
   const layers = drawnLayers(live);
   const restore = silence(live);
+  // Done: nothing left to load for the pose, by the warm-up's own test (stale cached coverage is not done yet).
+  const report = () => onProgress(poses.filter(pose => settled.has(pose) || (!pending(pose) && poseCovered(pose, coverage))).length, poses.length);
+  let away = false;
+  const back = async () => {
+    live.jumpTo({...origin}, tag);
+    away = false;
+    // Out of time: fly anyway. The flight slows down where coverage is missing and reports forced frames.
+    // The start view's tiles were on screen moments ago, so this is quick; a few seconds past the deadline at most.
+    if (!signal.aborted) await settle(Math.max(deadline, performance.now() + RETURN_MS)).catch(error => { if (!(error instanceof TransitionTimeout)) throw error; });
+  };
   try {
+    report();
     for (const pose of poses) {
       if (!poses.some(pending)) break;
       if (!pending(pose)) continue;
@@ -112,16 +127,17 @@ export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, p
       // Below a layer's minzoom the warm view loads nothing for that source; a first flight couldn't warm it either.
       if (!tiles.some(({sourceId, ids}) => ids.length > 0 && needed.includes(sourceId))) { settled.add(pose); continue; }
       live.jumpTo(view, tag);
+      away = true;
       views++;
       try { await settle(deadline); }
       catch (error) { if (error instanceof TransitionTimeout) break; throw error; }
       touch(tiles);
       if (pending(pose)) settled.add(pose);
+      report();
     }
   } finally {
-    live.jumpTo({...origin}, tag);
-    // Out of time: fly anyway. The gate holds where coverage is missing and reports forced frames.
-    try { if (!signal.aborted) await settle(performance.now() + returnBudget).catch(error => { if (!(error instanceof TransitionTimeout)) throw error; }); }
+    // Also when aborted or failed: the camera is back at its start before the snapshot goes.
+    try { if (away) { await back(); report(); } }
     finally { snapshot.remove(); restore(); }
   }
   return {views};
