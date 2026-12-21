@@ -1,5 +1,5 @@
 import type {FlyToOptions, JumpToOptions, Map as LibreMap, OverscaledTileID} from 'maplibre-gl';
-import {observe, styleReady} from './readiness.js';
+import {styleReady} from './readiness.js';
 import {readCamera} from './flight.js';
 
 /** A traced pose: eased progress, camera, and the ideal tiles of each tiled source in use there. */
@@ -31,36 +31,36 @@ export class Probe {
     } catch (error) { element.remove(); throw error; }
   }
 
-  /** Resolves with the flight duration MapLibre would use, or undefined when it would not animate. */
+  /**
+   * Resolves with the flight duration MapLibre would use, or undefined when it would not animate. MapLibre applies a
+   * flight at once when it takes longer than maxDuration, so bisecting that option finds its own duration without
+   * waiting for frames or depending on the browser's timer resolution.
+   */
   async measure(live: LibreMap, flight: FlyToOptions, signal: AbortSignal, deadline: number): Promise<number | undefined> {
     await styleReady(this.map, signal, deadline);
     this.#sync(live);
-    this.map.jumpTo(readCamera(live));
-    let instant = false, inCall = false, finish = () => {};
-    const samples: [number, number][] = [];
-    await observe(signal, deadline, done => {
-      finish = done;
-      const ended = () => { if (inCall) instant = true; };
+    const start = readCamera(live);
+    const animates = (options: FlyToOptions) => {
+      let instant = false;
+      this.map.jumpTo(start);
+      const ended = () => { instant = true; };
       this.map.on('moveend', ended);
-      return () => { this.map.off('moveend', ended); if (this.map.isMoving()) this.map.stop(); };
-    }, () => {
-      inCall = true;
-      this.map.flyTo({...flight, easing: (t: number) => {
-        samples.push([performance.now(), t]);
-        // Two later calls give the duration exactly; the first call is skewed by setup time.
-        if (flight.duration !== undefined || samples.length >= 3) queueMicrotask(finish);
-        return 0;
-      }});
-      inCall = false;
-      if (instant) finish();
-    });
-    if (instant) return undefined;
+      try { this.map.flyTo({...options, easing: () => 0}); } finally { this.map.off('moveend', ended); }
+      this.map.stop();
+      return !instant;
+    };
+    if (!animates(flight)) return undefined;
     if (flight.duration !== undefined) return flight.duration;
-    // The first call is skewed by setup time.
-    const [a, b] = [samples[1]!, samples.at(-1)!];
-    const duration = (b[0] - a[0]) / (b[1] - a[1]);
-    if (!Number.isFinite(duration) || duration <= 0) throw new RangeError('Invalid flight duration');
-    return duration;
+    let low = 0, high = 1000;
+    while (!animates({...flight, maxDuration: high})) {
+      low = high; high *= 2;
+      if (high > 1e9) throw new RangeError('Invalid flight duration');
+    }
+    while (high - low > 0.5) {
+      const middle = (low + high) / 2;
+      if (animates({...flight, maxDuration: middle})) high = middle; else low = middle;
+    }
+    return high;
   }
 
   /**
@@ -133,7 +133,7 @@ export function drawnLayers(live: LibreMap): DrawnLayer[] {
   return out;
 }
 
-function idealTiles(probe: LibreMap, live: LibreMap, layers: readonly DrawnLayer[]): Pose['tiles'] {
+export function idealTiles(probe: LibreMap, live: LibreMap, layers: readonly DrawnLayer[]): Pose['tiles'] {
   const zoom = probe.getZoom();
   const used = new Set<string>();
   for (const layer of layers) if (layer.minzoom <= zoom && layer.maxzoom > zoom) used.add(layer.source);

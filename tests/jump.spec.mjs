@@ -97,13 +97,17 @@ test('an app camera call during the jump takes over without a restore', async ({
   expect(r).toEqual({outcome: 'AbortError', lng: expect.closeTo(4.352, 3), snapshots: 0});
 });
 
-test('prepared: false jumps natively, and jumpTo itself is never replaced', async ({page}) => {
+test('prepared: false jumps natively, and uninstall restores jumpTo', async ({page}) => {
   await openAppMap(page, {delay: 10});
   const r = await page.evaluate(async () => {
     const result = await map.jumpToPC({center: [9, 50], zoom: 9, prepared: false});
-    return {mode: result.mode, lng: map.getCenter().lng, own: Object.hasOwn(map, 'jumpTo')};
+    const lng = map.getCenter().lng;
+    map.jumpTo({center: [13.4, 52.5], zoom: 11, prepared: false});
+    const curtains = document.querySelectorAll('.prepared-camera-curtain').length;
+    camera.uninstall();
+    return {mode: result.mode, lng, curtains, own: Object.hasOwn(map, 'jumpTo')};
   });
-  expect(r).toEqual({mode: 'jump', lng: 9, own: false});
+  expect(r).toEqual({mode: 'jump', lng: 9, curtains: 0, own: false});
 });
 
 test('a destination tile that fails restores the origin and rejects with the error', async ({page}) => {

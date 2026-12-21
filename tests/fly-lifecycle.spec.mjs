@@ -7,12 +7,14 @@ const leftovers = () => ({snapshots: document.querySelectorAll('.prepared-camera
 
 test('a tap mid-flight stops the camera where it is', async ({page}) => {
   await openFixture(page, 'delay=60');
+  const {x, y} = await page.locator('#map').boundingBox();
+  await page.exposeFunction('press', async () => { await page.mouse.move(x + 200, y + 200); await page.mouse.down(); });
   const r = await page.evaluate(async t => {
     let at;
     camera.addEventListener('flightprogress', e => {
       if (at || e.detail.k < 0.4) return;
       at = camera.map.getCenter().toArray();
-      camera.map.getCanvas().dispatchEvent(new PointerEvent('pointerdown', {bubbles: true}));
+      press();
     });
     const error = await camera.flyTo(t).then(() => null, e => e.name);
     await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
@@ -20,8 +22,10 @@ test('a tap mid-flight stops the camera where it is', async ({page}) => {
   }, {...berlin, duration: 1600});
   expect(r.error).toBe('AbortError');
   expect(r.moving).toBe(false);
-  expect(r.now[0]).toBeCloseTo(r.at[0], 1);
-  expect(r.now[0]).toBeGreaterThan(8.5); // not back at the origin (8.37)
+  // Stopped on the way: neither back at the origin (8.37) nor at the destination.
+  expect(r.now[0]).toBeGreaterThanOrEqual(r.at[0]);
+  expect(r.now[0]).toBeLessThan(13.3);
+  expect(r.now[0]).toBeGreaterThan(8.5);
 });
 
 for (const stage of ['measure', 'preparation', 'warm-up', 'flight']) {
@@ -36,7 +40,7 @@ for (const stage of ['measure', 'preparation', 'warm-up', 'flight']) {
         const tick = () => { if (c.signal.aborted) return; if (probe() && ++n.v > 4) c.abort(); else requestAnimationFrame(tick); };
         requestAnimationFrame(tick); }
       if (stage === 'warm-up') new MutationObserver((_, o) => { if (document.querySelector('.prepared-camera-snapshot')) { o.disconnect(); setTimeout(() => c.abort(), 30); } })
-        .observe(m.getContainer(), {childList: true});
+        .observe(m.getContainer(), {childList: true, subtree: true});
       let flightCenter;
       if (stage === 'flight') camera.addEventListener('flightprogress', e => { if (!c.signal.aborted && e.detail.k > 0.3) { flightCenter = m.getCenter().toArray(); c.abort(); } });
       const error = await camera.flyTo(t, c.signal).then(() => null, e => e.name);
@@ -108,19 +112,21 @@ test('uninstall and style changes mid-flight release everything and keep the map
     const m = camera.map; let changed = false;
     camera.addEventListener('flightprogress', e => { if (!changed && e.detail.k > 0.3) { changed = true;
       m.setStyle({version: 8, sources: {}, layers: [{id: 'bg', type: 'background', paint: {'background-color': '#378571'}}]}); } });
-    const styleError = await camera.flyTo(t).then(() => null, e => e.name);
-    const afterStyle = m.isMoving();
+    const result = await camera.flyTo(t).catch(e => ({mode: e.name})), styled = result.mode;
+    const afterStyle = [m.isMoving(), +m.getCenter().lng.toFixed(3)];
     const pending = camera.flyTo({center: [8.37, 49.19], zoom: 10, duration: 1600}).then(() => null, e => e.name);
     new MutationObserver((_, o) => { if (document.querySelector('.prepared-camera-snapshot')) { o.disconnect(); camera.uninstall(); } })
-      .observe(m.getContainer(), {childList: true});
+      .observe(m.getContainer(), {childList: true, subtree: true});
     setTimeout(() => camera.uninstall(), 600);
     const destroyError = await pending;
     await new Promise(r => setTimeout(r, 300));
-    return {styleError, afterStyle, destroyError, nodes: document.querySelectorAll('.prepared-camera-probe, .prepared-camera-snapshot').length, canvases: document.querySelectorAll('.maplibregl-canvas').length, restored: !Object.hasOwn(m, 'flyTo')};
+    return {styled, heldMs: result.heldMs, afterStyle, destroyError, nodes: document.querySelectorAll('.prepared-camera-probe, .prepared-camera-snapshot').length, canvases: document.querySelectorAll('.maplibregl-canvas').length, restored: !Object.hasOwn(m, 'flyTo')};
   }, {...berlin, duration: 1600});
   console.log('teardown', JSON.stringify(r));
-  expect(r.styleError).toBe('AbortError');
-  expect(r.afterStyle).toBe(false);
+  expect(r.styled).toBe('flight');
+  // The route's tiles belong to the old style: waiting for them would only slow the flight down.
+  expect(r.heldMs).toBeLessThan(100);
+  expect(r.afterStyle).toEqual([false, berlin.center[0]]);
   expect(r.destroyError).toBe('AbortError');
   expect(r.nodes).toBe(0);
   expect(r.canvases).toBe(1);

@@ -45,7 +45,7 @@ test('native moves show holes; prepared Fly, Jump and Fit show none, all from th
   expect(await page.evaluate(() => Object.hasOwn(map, 'flyTo'))).toBe(false);
 
   await page.locator('#engine').selectOption('Prepared');
-  await expect(status(page)).toHaveText('Prepared camera on. map.flyTo is prepared.');
+  await expect(status(page)).toHaveText('Prepared camera on. map.flyTo, fitBounds and jumpTo are prepared.');
   await page.locator('#place').selectOption('1');
   await page.locator('#fly').press('Enter');
   await expect(status(page)).toHaveText(/^flight · \d+ ms to motion · .* · 0 frames with holes$/, {timeout: 20000});

@@ -1,7 +1,20 @@
 {
   "name": "maplibre-prepared-camera",
-  "version": "0.5.0",
-  "description": "Render a destination before revealing a MapLibre camera transition.",
+  "version": "0.6.0",
+  "description": "Drop-in plugin for MapLibre GL JS: flyTo, fitBounds and jumpTo without background holes.",
+  "keywords": [
+    "maplibre",
+    "maplibre-gl",
+    "map",
+    "camera",
+    "flyto",
+    "jumpto"
+  ],
+  "license": "BSD-3-Clause",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Schorsches/maplibre-prepared-camera.git"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -21,10 +34,10 @@
     "demo": "npm run build && node demo/server.mjs",
     "prepack": "npm run build",
     "mutation-guard": "npm run build && node scripts/mutation-guard.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --lib es2022,dom --skipLibCheck tests/types/augmentation.check.ts"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit --strict --module nodenext --moduleResolution nodenext --target es2022 --lib es2022,dom,dom.iterable --skipLibCheck tests/types/augmentation.check.ts"
   },
   "peerDependencies": {
-    "maplibre-gl": "^6.21.0"
+    "maplibre-gl": ">=4.0.0 <7.0.0"
   },
   "devDependencies": {
     "@playwright/test": "1.58.2",
