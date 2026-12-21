@@ -33,8 +33,14 @@ export class Coverage {
     };
     map.on('dataloading', note);
     map.on('data', note);
-    this.#release = () => { map.off('dataloading', note); map.off('data', note); };
+    // A new style brings new sources, also under old names: nothing noted before still counts.
+    const reset = () => this.#tiles.clear();
+    map.on('style.load', reset);
+    this.#release = () => { map.off('dataloading', note); map.off('data', note); map.off('style.load', reset); };
   }
+
+  /** Whether this very tile, not just an ancestor, holds data. */
+  has(sourceId: string, id: OverscaledTileID): boolean { return this.#tiles.get(sourceId)?.get(id.key)?.hasData() ?? false; }
 
   covered(sourceId: string, id: OverscaledTileID, minzoom: number): boolean {
     return this.coveredBy(sourceId, id, minzoom);

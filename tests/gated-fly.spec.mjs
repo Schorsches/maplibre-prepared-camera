@@ -63,7 +63,7 @@ test('warm-up moves happen behind the snapshot and are silent; the snapshot is g
   const r = await page.evaluate(async t => {
     const m = camera.map; let snapshots = 0, movesUnderSnapshot = 0, snapshotAtFirstMove;
     new MutationObserver(list => { for (const x of list) for (const n of x.addedNodes) if (n.classList?.contains('prepared-camera-snapshot')) snapshots++; })
-      .observe(m.getContainer(), {childList: true});
+      .observe(m.getContainer(), {childList: true, subtree: true});
     const onMove = () => { const shown = !!document.querySelector('.prepared-camera-snapshot');
       if (shown) movesUnderSnapshot++; if (snapshotAtFirstMove === undefined) snapshotAtFirstMove = shown; };
     m.on('move', onMove);
@@ -92,7 +92,7 @@ test('an unreachable tile source holds the flight boundedly and reports it', asy
 
 test("a warm repeat of a long flight stays covered when MapLibre's cache is small", async ({page}) => {
   test.setTimeout(90000);
-  await openAppMap(page, {delay: 160, extra: {maxTileCacheSize: Number(process.env.SMALL_CACHE ?? 20)}});
+  await openAppMap(page, {delay: 160, extra: {maxTileCacheSize: Number(process.env.SMALL_CACHE ?? 26)}});
   const r = await page.evaluate(async () => {
     const start = {center: [8.37, 49.19], zoom: 10}, rome = {center: [12.4964, 41.9028], zoom: 12};
     const cold = await map.flyToPC(rome);

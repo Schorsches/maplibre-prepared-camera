@@ -1,14 +1,15 @@
 # MapLibre Prepared Camera
 
-Gap-free camera moves for MapLibre GL JS 6.21 or a later 6.x release, added to an existing map with one line.
+Gap-free camera moves for MapLibre GL JS 6.21 or a later 6.x release, added to an existing map with one line. On MapLibre 4, 5 and older 6.x releases the plugin warns once and leaves the map's own moves alone.
 
 ```ts
 import {preparedCamera} from 'maplibre-prepared-camera';
-preparedCamera(map); // map.flyTo and map.fitBounds now fly without background holes
+preparedCamera(map); // map.flyTo, map.fitBounds and map.jumpTo now move without background holes
 ```
 
 - **Fly.** Your existing `map.flyTo(...)` and `map.fitBounds(...)` calls keep their signature and their return value. A hidden probe traces the route, a short warm-up behind a frozen snapshot loads coarse tiles for the whole route, and a coverage gate slows MapLibre's own `flyTo` only where a pose would otherwise show background. Lower-detail tiles from coarser zoom levels may appear briefly; background holes don't. Motion typically starts within 1 s of the call.
-- **Jump.** `map.jumpToPC(...)` freezes the current view, jumps the same map behind the snapshot and reveals the destination once it's fully rendered. The Map object, markers, popups, controls and listeners stay as they are.
+- **Jump.** Your existing `map.jumpTo(...)` calls stay synchronous: the camera, its getters and its events change inside the call. Only the old picture stays on screen until the destination is drawn. `map.jumpToPC(...)` does the same as a promise, and goes back if the destination can't be loaded.
+- **Same life cycle.** A prepared move ends early only where MapLibre would end its own: a gesture, `map.stop()` or another camera call. Resizing the map, changing its style, scrolling the page or typing in a control doesn't stop it.
 
 ## Try it
 
@@ -32,7 +33,7 @@ Open [the demo](http://127.0.0.1:4177/). The local server adds **Local test tile
 The archive includes an installable npm tarball. MapLibre is a peer dependency. The plugin ships ESM and TypeScript declarations and has no other runtime dependencies.
 
 ```sh
-npm install maplibre-gl@^6.21.0 ./maplibre-prepared-camera-0.5.0.tgz
+npm install maplibre-gl@^6.21.0 ./maplibre-prepared-camera-0.6.0.tgz
 ```
 
 ## Use it
@@ -56,18 +57,26 @@ await map.jumpToPC({center: [8.4037, 49.0069], zoom: 13});              // snaps
 
 | Method | With the plugin |
 | --- | --- |
-| `map.flyTo(options, eventData?)` | Prepared flight. Returns the map synchronously, like MapLibre. Calls MapLibre applies at once (`animate: false`, `duration: 0`, the operating system's reduced-motion setting) stay synchronous and native. An interrupted flight doesn't throw (neither does MapLibre's). If preparing fails before anything moves (for example, the style isn't parsed within `maxWaitMs`), it flies natively and logs a warning; a failure after that fires the map's `error` event. |
+| `map.flyTo(options, eventData?)` | Prepared flight. Returns the map synchronously, like MapLibre, and `map.isMoving()` is true from the call on. Calls MapLibre applies at once (`animate: false`, `duration: 0`, the operating system's reduced-motion setting) stay synchronous and native. An interrupted flight doesn't throw (neither does MapLibre's). When the map is resized or gets a new style before the flight starts, it is prepared again. If preparing fails or takes too long, it flies natively and logs a warning. |
 | `map.fitBounds(bounds, options?, eventData?)` | Prepared flight to the fitted camera. `linear: true` stays native. |
 | `map.flyToPC(options, eventData?)` | Same options as `flyTo`. Returns a promise of the [result](#policy-and-failure-behavior). Rejects with `AbortError` when interrupted. |
 | `map.jumpToPC(options, eventData?)` | Same options as `jumpTo`. Resolves when the destination is rendered. |
-| `map.stop()` | Also cancels a flight that is still being prepared or warmed up. |
-| `map.jumpTo`, `setCenter`, `setZoom`, `easeTo`, hash sync | Untouched. MapLibre calls `jumpTo` synchronously from its own setters, so it stays native. |
+| `map.stop()`, `map.resize()`, `map.isMoving()` | Wrapped so they know about a flight that is still being prepared: `stop()` cancels it, `resize()` doesn't, and `isMoving()` reports it. |
+| `map.jumpTo(options, eventData?)` | Prepared jump, synchronous as in MapLibre. The old picture, with its markers and popups, stays on top until the destination is drawn, for `maxWaitMs` at most. A gesture or another camera call reveals the live map at once. Nothing is frozen when the destination is already covered, when the current view has holes itself, in a hidden tab, or for apps that jump in quick succession (less than 250 ms apart). MapLibre's `hash` option uses it too. |
+| `map.setCenter`, `setZoom`, `easeTo`, `panTo` and the other camera methods | Untouched. |
 
-**Extra options** on `flyTo`, `fitBounds`, `flyToPC` and `jumpToPC`: `prepared: false` runs MapLibre's native method for that one call; `maxHoldMs` overrides the plugin option for one flight.
+**Extra options** on every prepared method: `prepared: false` runs MapLibre's native method for that one call; `maxHoldMs` overrides the plugin option for one flight.
 
 **TypeScript.** Importing the plugin adds `flyToPC` and `jumpToPC` to MapLibre's `Map` type.
 
-**Keep the native `flyTo`.** `preparedCamera(map, {override: false})` adds only `flyToPC` and `jumpToPC`. `camera.uninstall()` restores the original methods; removing the map does this too.
+**Keep native methods.** `preparedCamera(map, {override: {jumpTo: false}})` leaves `map.jumpTo` alone; `flyTo` and `fitBounds` work the same way. With `override: false`, only `flyToPC` and `jumpToPC` move prepared. `camera.uninstall()` restores the original methods; removing the map does this too.
+
+### What still differs from native
+
+- `movestart` fires when the flight starts to move, not inside the `flyTo` call.
+- While the warm-up runs behind the frozen view, `map.getCenter()`, `getZoom()` and similar getters report the warm-up's camera, and `render`, `data` and `sourcedata` keep firing.
+- Markers and popups stay visible and in place meanwhile. Anything drawn into the map's own canvas is part of the frozen picture.
+- Wrappers that copy a map's methods when they are created keep the native ones if the plugin is installed later. Install it on the `Map` object first, or call the methods on that object.
 
 ### Events and event data
 
@@ -96,19 +105,21 @@ Handle rejected preparation promises when starting work in the background. Abort
 
 ### Interruption
 
-- Touch, scroll, keyboard input or any other camera call ends a Fly where it is; `flyToPC` rejects with an `AbortError` and the new motion continues untouched.
+- A gesture that would move the map (its handler is enabled, and it happens on the map, not on a control) or any other camera call ends a Fly where it is; `flyToPC` rejects with an `AbortError` and the new motion continues untouched.
 - A second Fly started mid-flight continues from the live camera.
 - `cancel()`, an `AbortSignal` or `uninstall()` stops a Fly at any stage. Aborting during the warm-up restores the original view before the snapshot is removed.
-- A style change aborts a Fly at its current pose.
+- A resize or a style change doesn't end a Fly. Before it moves, the route is prepared again; mid-flight it continues to the destination, after a style change at native pace.
+- An app camera call during the warm-up starts from the view the user sees, not from the warm-up's camera.
+- A handle from `prepare()` is stricter while it waits for `play()`: a camera move, a resize or a style change discards it with an `AbortError`.
 - A transition started from the flight's final `moveend` doesn't cancel the finished one.
 - A newer `flyToPC`, `jumpToPC` or prepared `flyTo` replaces a pending one and starts from where the camera is; it isn't jumped back first.
-- During a Jump, the frozen view is on top and takes pointer input. A tap, scroll or key press, `cancel()`, a timeout (`maxWaitMs`), a lost graphics context or a failed destination tile puts the original view back behind the snapshot before it is removed, so a half-loaded destination is never shown. The promise rejects with `AbortError`, `TimeoutError` or `Error`. An app camera call during the Jump, including an animation such as `easeTo`, wins without a restore. Removing the map ends the Jump at once. The map container carries `aria-busy="true"` while a Jump is pending.
+- During a `jumpToPC`, the frozen view is on top and takes pointer input. A tap, scroll or key press that would move the map, `cancel()`, a timeout (`maxWaitMs`), a lost graphics context or a failed destination tile puts the original view back behind the snapshot before it is removed, so a half-loaded destination is never shown. The promise rejects with `AbortError`, `TimeoutError` or `Error`. An app camera call during the Jump, including an animation such as `easeTo`, wins without a restore. Removing the map ends the Jump at once. The map container carries `aria-busy="true"` while a `jumpToPC` or a Fly's preparation is pending.
 
 ## Policy and failure behavior
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| override | true | Replace `map.flyTo` and `map.fitBounds`. `false` adds only `flyToPC` and `jumpToPC`. |
+| override | true | Replace `map.flyTo`, `map.fitBounds` and `map.jumpTo`. `false` replaces none of them; an object such as `{jumpTo: false}` switches them one by one. |
 | maxWaitMs | 5000 | Deadline for a Jump to render, and for tracing a Fly. |
 | maxPrepareMs | 15000 | Deadline for the Fly warm-up after `play()`: how long route tiles may load behind the frozen view before the flight starts. A warm-up that runs out of time flies anyway; the flight then slows down where tiles are late. |
 | maxHoldMs | 2000 | Total time one Fly may lose to slowing down for late tiles. Once spent, the flight eases back to native pace and counts uncovered frames in `forcedAdvances`. |
@@ -120,7 +131,7 @@ Handle rejected preparation promises when starting work in the background. Abort
 
 | Field | Meaning |
 | --- | --- |
-| mode | `jump`, `flight`, or `instant` when MapLibre itself would not animate (reduced motion, `animate: false`, an exceeded `maxDuration`) and the plugin ran native `flyTo`. |
+| mode | `jump`, `flight`, `native` when MapLibre's own move ran unprepared (`reason` is `unsupported` or `failed`), or `instant` when MapLibre itself would not animate (reduced motion, `animate: false`, an exceeded `maxDuration`) and the plugin ran native `flyTo`. |
 | durationMs | Flight duration as MapLibre resolves it (speed, curve and screenSpeed when `duration` is omitted). |
 | clickToMotionMs | From the `flyTo` or `play` call to the first camera move. |
 | stretch | Visible motion time divided by `durationMs`. |
@@ -131,6 +142,16 @@ Handle rejected preparation promises when starting work in the background. Abort
 | preparationMs | Time spent in `prepare`. |
 
 **Reduced motion.** Fly behaves exactly like MapLibre's `flyTo` under the same settings, including the `reduceMotion` map option and the operating-system preference.
+
+### Changes in 0.6.0
+
+- `map.jumpTo` is prepared by default. Pass `override: {jumpTo: false}` to keep it native.
+- A flight survives a resize, a style change, page scrolling, unrelated keys and typing in controls. Before, each of these cancelled it silently, and `flyToPC` rejected.
+- `map.isMoving()` is true and `idle` waits from the `flyTo` call until the arrival.
+- Markers and popups stay visible while the view is frozen.
+- A flight whose preparation fails flies natively (`mode: 'native'`) instead of firing `error`.
+- MapLibre versions older than 6.21 no longer throw a `RangeError`: the plugin warns once, `camera.supported` is false, and every move stays native.
+- The default flight duration is computed exactly instead of measured from animation frames.
 
 ### Changes in 0.5.0
 
@@ -147,7 +168,7 @@ Handle rejected preparation promises when starting work in the background. Abort
 
 ### Migration from 0.2.0
 
-- MapLibre GL JS 6.21 or later is required (older releases don't draw cached ancestors in place of a loading tile, so the coverage gate's promise wouldn't hold). An older map makes `preparedCamera` throw a `RangeError`.
+- MapLibre GL JS 6.21 or later is required (older releases don't draw cached ancestors in place of a loading tile, so the coverage gate's promise wouldn't hold). On an older map every move stays native since 0.6.0.
 - Remove `flightWaitMs` and `syncCameraDuringPlayback`. Passing either now throws a `TypeError`.
 - Replace `preparationprogress` and `flightframe` listeners with `flightprogress` and `flighthold`.
 - `acceptFrame` runs only for a Jump destination.
@@ -155,8 +176,8 @@ Handle rejected preparation promises when starting work in the background. Abort
 
 ## How a Fly works
 
-1. **Probe.** A persistent hidden map with an empty style and the live map's size, zoom and pitch limits, bounds and projection runs the same `flyTo` to read MapLibre's duration and to detect instant cases. It then steps through the arc synchronously with `map.redraw()` and records each pose with the tiles that would cover it, per tiled source (vector and raster; not image, video, canvas or `raster-dem`).
-2. **Warm-up.** If any pose has neither its tiles nor an ancestor up to 10 levels coarser in memory, the plugin freezes a snapshot of the current view, moves the live camera to one level above the route's apex zoom (or at most eight levels above a deeper pose, within MapLibre's placeholder reach) until every pose is covered, returns to the start and removes the snapshot. Coverage that comes only from tiles outside the start view counts as stale, for example on a repeated flight: those tiles wait in MapLibre's out-of-view cache, where only adding a tile counts as use, so the flight's own new tiles could evict them before the camera arrives, and nothing would load them again. The warm-up visits them too, which puts them back at the fresh end of the cache. A repeated flight therefore starts a little later than a first one would with everything cached (about 0.2 s instead of 0.07 s in the CI benchmark), but it stays covered.
+1. **Probe.** A persistent hidden map with an empty style and the live map's size, zoom and pitch limits, bounds and projection runs the same `flyTo` to find MapLibre's duration (by bisecting `maxDuration`) and to detect instant cases. It then steps through the arc synchronously with `map.redraw()` and records each pose with the tiles that would cover it, per tiled source (vector and raster; not image, video, canvas or `raster-dem`).
+2. **Warm-up.** If any pose has neither its tiles nor an ancestor up to 10 levels coarser in memory, the plugin freezes a snapshot of the map picture (below markers and popups), moves the live camera to one level above the route's apex zoom (or at most eight levels above a deeper pose, within MapLibre's placeholder reach) until every pose is covered, returns to the start and removes the snapshot. Coverage that comes only from tiles outside the start view counts as stale, for example on a repeated flight: those tiles wait in MapLibre's out-of-view cache, where only adding a tile counts as use, so the flight's own new tiles could evict them before the camera arrives, and nothing would load them again. The warm-up visits them too, which puts them back at the fresh end of the cache. A repeated flight therefore starts a little later than a first one would with everything cached (about 0.2 s instead of 0.07 s in the CI benchmark), but it stays covered.
    The warm-up waits up to `maxPrepareMs` for the route's tiles, behind the frozen view, and `flightprepare` reports progress. One level, not more: coarser vector tiles are not cheaper (an OpenFreeMap z3 tile is about 550 KB, a z5 tile about 300 KB).
 3. **Paced flight.** Native `flyTo` runs with an easing on a virtual clock whose speed a governor sets. It looks one second of flight ahead: when a traced pose there is not covered yet, it eases down so it could stop before that pose, and eases back up once the tile arrives. Speed changes at most from full to zero in 400 ms, so the flight stays one smooth motion and never stops dead or jumps. The final traced pose is applied at the end, so a resize mid-flight doesn't shift the endpoint.
 
@@ -174,7 +195,7 @@ npm run mutation-guard
 OPENFREEMAP_LIVE=1 npm test
 ```
 
-The default suite uses synthetic local vector and raster tiles with controllable latency and no-store responses, samples every rendered frame for background holes, and takes screenshots during each flight. `npm run mutation-guard` checks that breaking any guarded behaviour (the gate, the warm-up and its silence, the snapshot, the final pose, style changes, the `flyTo` and `fitBounds` overrides, event data, the Jump restore and failure handling) makes the suite fail. The opt-in test contacts OpenFreeMap, runs a real jump and a real flight, and checks that symbols are rendered at both destinations. CHROMIUM_PATH selects an installed Chromium binary. OPENFREEMAP_CURL=1 routes the live test’s OpenFreeMap requests through the system curl client for environments that require a proxy. MAPLIBRE_DIST points the local server at another installed v6 distribution for compatibility testing. `demo/bench.html` (or `node demo/export.mjs --bench` for a standalone page) measures real devices; see BENCHMARK.md.
+The default suite uses synthetic local vector and raster tiles with controllable latency and no-store responses, samples every rendered frame for background holes, and takes screenshots during each flight. `npm run mutation-guard` checks that breaking any guarded behaviour (the gate, the warm-up and its silence, the snapshot, the final pose, style changes, the overrides, event data, interruptions, the prepared `map.jumpTo`, the Jump restore and failure handling) makes the suite fail; it runs `JOBS` (default 3) private copies side by side. The opt-in test contacts OpenFreeMap, runs a real jump and a real flight, and checks that symbols are rendered at both destinations. CHROMIUM_PATH selects an installed Chromium binary. OPENFREEMAP_CURL=1 routes the live test’s OpenFreeMap requests through the system curl client for environments that require a proxy. MAPLIBRE_DIST points the local server at another installed v6 distribution for compatibility testing. `demo/bench.html` (or `node demo/export.mjs --bench` for a standalone page) measures real devices; see BENCHMARK.md.
 
 Build the npm archive with npm pack. Rebuild the standalone demo with `npm run build` followed by `node demo/export.mjs`.
 

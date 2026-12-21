@@ -1,4 +1,4 @@
-import type {FlyToOptions, Map as LibreMap} from 'maplibre-gl';
+import type {FlyToOptions, JumpToOptions, Map as LibreMap} from 'maplibre-gl';
 import {poseCovered, type Coverage} from './coverage.js';
 import {govern, LOOKAHEAD_MS, startGovernor} from './governor.js';
 import type {Pose} from './probe.js';
@@ -27,7 +27,10 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
     /** Called once the flight has reached its end, before the final camera events fire. */
     onFinish: () => void;
     /** The map's own flyTo, which the plugin may have replaced on the instance. */
-    nativeFlyTo: (options: FlyToOptions, eventData: object) => unknown}): Promise<GatedFlight> {
+    nativeFlyTo: (options: FlyToOptions, eventData: object) => unknown;
+    nativeJumpTo: (options: JumpToOptions, eventData: object) => unknown;
+    /** True once the traced route no longer describes the map (its style changed): fly on at native pace. */
+    ungated: () => boolean}): Promise<GatedFlight> {
   const {signal, maxHoldMs} = options;
   const covered = (pose: Pose) => poseCovered(pose, coverage);
   const firstAtOrAfter = (k: number) => { const i = poses.findIndex(p => p.k >= k - 1e-9); return i < 0 ? poses.length - 1 : i; };
@@ -37,6 +40,7 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
    * within the lookahead, or Infinity: a frame inside that segment would show the uncovered pose's tiles.
    */
   const gapFrom = (v: number) => {
+    if (options.ungated()) return Infinity;
     const horizon = Math.min(duration, v + LOOKAHEAD_MS);
     for (let i = firstAtOrAfter(progress(v)), end = firstAtOrAfter(progress(horizon)); i <= end; i++) {
       if (covered(poses[i]!)) continue;
@@ -66,7 +70,7 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
       if (Math.abs(now.lng - end.center.lng) > 1e-9 || Math.abs(now.lat - end.center.lat) > 1e-9 || Math.abs(live.getZoom() - end.zoom) > 1e-9 ||
         Math.abs(live.getBearing() - end.bearing) > 1e-9 || Math.abs(live.getPitch() - end.pitch) > 1e-9)
         // The probe has no terrain, so its elevation is not the live map's.
-        live.jumpTo({...end, elevation: undefined}, options.eventData);
+        options.nativeJumpTo({...end, elevation: undefined}, options.eventData);
       resolve(out);
     };
     const aborted = () => { cleanup(); reject(signal.reason); };

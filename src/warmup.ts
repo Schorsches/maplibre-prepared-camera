@@ -1,4 +1,4 @@
-import type {Map as LibreMap} from 'maplibre-gl';
+import type {JumpToOptions, Map as LibreMap} from 'maplibre-gl';
 import {observe, TransitionTimeout} from './readiness.js';
 import {readCamera} from './flight.js';
 import {poseCovered, type Coverage} from './coverage.js';
@@ -51,6 +51,37 @@ function silence(live: LibreMap) {
   return () => { if (own) Object.defineProperty(live, 'fire', own); else delete (live as unknown as Record<string, unknown>).fire; };
 }
 
+/** Public methods an app or a control moves the camera with. */
+const MOVES = ['jumpTo', 'easeTo', 'flyTo', 'fitBounds', 'fitScreenCoordinates', 'panBy', 'panTo', 'zoomTo', 'zoomIn', 'zoomOut',
+  'rotateTo', 'resetNorth', 'resetNorthPitch', 'snapToNorth', 'setCenter', 'setZoom', 'setBearing', 'setPitch', 'setRoll', 'setPadding'];
+
+/**
+ * During the warm-up the hidden camera is somewhere along the route. A camera call from the app must start from
+ * the view the user sees, so it first ends the warm-up and puts the camera back.
+ */
+function guard(live: LibreMap, takeOver: () => void) {
+  const target = live as unknown as Record<string, unknown>;
+  const saved: [string, unknown, PropertyDescriptor | undefined][] = [];
+  const release = () => {
+    for (const [name, guarded, own] of saved.splice(0)) {
+      // uninstall() may have restored the map's own method in the meantime: leave that one alone.
+      if (Object.getOwnPropertyDescriptor(live, name)?.value !== guarded) continue;
+      if (own) Object.defineProperty(live, name, own); else delete target[name];
+    }
+  };
+  for (const name of MOVES) {
+    if (typeof target[name] !== 'function') continue;
+    const guarded = (...args: unknown[]) => {
+      release();
+      takeOver();
+      return (target[name] as (...a: unknown[]) => unknown).apply(live, args);
+    };
+    saved.push([name, guarded, Object.getOwnPropertyDescriptor(live, name)]);
+    Object.defineProperty(live, name, {configurable: true, writable: true, value: guarded});
+  }
+  return release;
+}
+
 /**
  * Loads coarse tiles for the whole route into the visible map's memory, behind a frozen
  * snapshot of the current view, so every pose has an ancestor MapLibre can draw instead of
@@ -63,7 +94,10 @@ function silence(live: LibreMap) {
  * Visiting their warm view re-adds them at the fresh end of the cache, as on a first flight.
  */
 export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, poses: readonly Pose[], signal: AbortSignal,
-  deadline: number, eventData: object = {}, onProgress: (covered: number, total: number) => void = () => {}) {
+  deadline: number, options: {eventData: object; nativeJumpTo: (camera: JumpToOptions, eventData: object) => unknown;
+    /** An app camera call ended the warm-up; the camera is back at the start before the call runs. */
+    onTakenOver: () => void; onProgress: (covered: number, total: number) => void}) {
+  const {eventData, nativeJumpTo, onProgress} = options;
   const tag = {...eventData, preparedCamera: WARMUP};
   // Tile keys per source that are on screen or were just re-added to the cache.
   const fresh = new Map<string, Set<string>>();
@@ -109,9 +143,13 @@ export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, p
   // Done: nothing left to load for the pose, by the warm-up's own test (stale cached coverage is not done yet).
   const report = () => onProgress(poses.filter(pose => settled.has(pose) || (!pending(pose) && poseCovered(pose, coverage))).length, poses.length);
   let away = false;
+  const release = guard(live, () => {
+    if (away) { away = false; nativeJumpTo({...origin}, tag); }
+    options.onTakenOver();
+  });
   const back = async () => {
-    live.jumpTo({...origin}, tag);
     away = false;
+    nativeJumpTo({...origin}, tag);
     // Out of time: fly anyway. The flight slows down where coverage is missing and reports forced frames.
     // The start view's tiles were on screen moments ago, so this is quick; a few seconds past the deadline at most.
     if (!signal.aborted) await settle(Math.max(deadline, performance.now() + RETURN_MS)).catch(error => { if (!(error instanceof TransitionTimeout)) throw error; });
@@ -126,8 +164,8 @@ export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, p
       const tiles = probe.tilesAt(live, view, layers), needed = staleSources(pose);
       // Below a layer's minzoom the warm view loads nothing for that source; a first flight couldn't warm it either.
       if (!tiles.some(({sourceId, ids}) => ids.length > 0 && needed.includes(sourceId))) { settled.add(pose); continue; }
-      live.jumpTo(view, tag);
       away = true;
+      nativeJumpTo(view, tag);
       views++;
       try { await settle(deadline); }
       catch (error) { if (error instanceof TransitionTimeout) break; throw error; }
@@ -138,7 +176,7 @@ export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, p
   } finally {
     // Also when aborted or failed: the camera is back at its start before the snapshot goes.
     try { if (away) { await back(); report(); } }
-    finally { snapshot.remove(); restore(); }
+    finally { release(); snapshot.remove(); restore(); }
   }
   return {views};
 }

@@ -42,7 +42,7 @@ const map = new Map({container: $('map'), ...start, transformRequest, maxTileCac
   style: live ? 'https://tiles.openfreemap.org/styles/liberty' : mode === 'offline' ? slowStyle() : fixture(),
   attributionControl: live ? {} : false, fadeDuration: live ? 300 : 0});
 
-// The one line an app adds. map.flyTo, map.fitBounds, map.flyToPC and map.jumpToPC are now prepared.
+// The one line an app adds. map.flyTo, map.fitBounds and map.jumpTo are now prepared; map.flyToPC and map.jumpToPC return promises.
 let controller = preparedCamera(map, options);
 const meter = live ? undefined : holeMeter(map);
 
@@ -85,7 +85,7 @@ $('engine').onchange = () => {
   if (prepared()) { controller = preparedCamera(map, options); listen(controller); }
   else { controller.uninstall(); controller = undefined; }
   sync();
-  say(prepared() ? 'Prepared camera on. map.flyTo is prepared.' : 'Native MapLibre camera.');
+  say(prepared() ? 'Prepared camera on. map.flyTo, fitBounds and jumpTo are prepared.' : 'Native MapLibre camera.');
 };
 $('place').onchange = () => { stopAll(); say('Ready.'); };
 
@@ -104,12 +104,12 @@ function describe(r) {
 // Resolves when the camera has arrived and its tiles are drawn. Warm-up moves of a prepared
 // flight are silent, so the first moveend is the arrival.
 async function moved(call) {
-  // Input on the map ends a prepared move before it starts, without a moveend.
-  const container = map.getContainer(), inputs = ['pointerdown', 'wheel', 'keydown'];
+  // A gesture on the map ends a prepared move before it starts, without a moveend.
+  const container = map.getCanvasContainer(), inputs = ['pointerdown', 'wheel', 'keydown'];
   let quit;
   const interrupted = new Promise((_, reject) => {
-    quit = () => reject(new DOMException('Interrupted by input', 'AbortError'));
-    for (const type of inputs) container.addEventListener(type, quit, {capture: true, once: true});
+    quit = event => { if (event.type !== 'keydown' || /^(Arrow|[-+=_]$)/.test(event.key)) reject(new DOMException('Interrupted by input', 'AbortError')); };
+    for (const type of inputs) container.addEventListener(type, quit, true);
   });
   const end = map.once('moveend');
   call();
