@@ -1,6 +1,6 @@
 # Prepared Camera measurements
 
-The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.7.0 on 22 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
+The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.7.0 on 22 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. The last section has the first results from a real phone and explains how to add more.
 
 ## CI: local fixture, cold cache
 
@@ -65,13 +65,23 @@ Measured in the same container during the 0.2.0 review: 13 to 15.5 s before any 
 
 ## Compatibility
 
-The suite passes on MapLibre GL JS 6.21.0. Releases 6.0.0 to 6.20.0 draw a loading tile's ancestor from the out-of-view cache only after the tile itself has finished, so the warm-up's coarse tiles would not fill in, and a 6.15.0 run showed holes in 56 of 113 frames with the gate reporting full coverage. The plugin therefore refuses maps older than 6.21 when it is installed (`RangeError`), and the peer dependency is `^6.21.0`. Firefox and Safari haven't been run.
+The suite passes on MapLibre GL JS 6.21.0 and 6.23.1. Releases 6.0.0 to 6.20.0 draw a loading tile's ancestor from the out-of-view cache only after the tile itself has finished, so the warm-up's coarse tiles would not fill in, and a 6.15.0 run showed holes in 56 of 113 frames with the gate reporting full coverage. On maps older than 6.21 the plugin therefore warns once and leaves every move native. Firefox and Safari haven't been run.
 
 ## What "no holes" means here
 
 Every ideal tile of every traced pose, or an ancestor within MapLibre's placeholder range, holds data in the live map's memory before the flight reaches that pose. Lower-detail tiles from coarser zoom levels do appear briefly. The fixture has content everywhere, so the per-frame check is exhaustive there. On a public basemap, valid empty tiles, oceans and transparent layers can't be told apart from a hole without knowing the data; the demo turns HTTP tile errors into source errors through a protocol handler.
 
 ## Real devices
+
+Pixel 9 Pro XL, Chrome, Wi-Fi, 0.7.0, live OpenFreeMap tiles, 22 December 2026. The demo's moves, one run each, in this order, with 1.6 s requested per flight. The numbers are the demo's status line.
+
+| Move | Click to motion | Stretch | Slowed down | Uncovered frames reported |
+| --- | ---: | ---: | --- | ---: |
+| Fly, Germersheim to Berlin | 485 ms | 1.11 | no | 0 |
+| Fly, Berlin to Brussels | 385 ms | 1.11 | no | 0 |
+| Jump, Brussels to Germersheim | 624 ms until the destination was drawn | | | |
+
+The stretch is the soft start (up to 0.2 s of 1.6 s). Both flights meet the targets below. With an earlier version, the same person reported a flight on this demo that stood still for 2015 ms and moved 13 frames without coverage (stretch 2.26). This is a single session on a fast connection; a mobile network, an iPhone and the full benchmark page are still untested.
 
 Run the benchmark on each device, cold (fresh page load) and as delivered:
 
