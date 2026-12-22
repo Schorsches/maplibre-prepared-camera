@@ -2,7 +2,7 @@ import type {JumpToOptions, Map as LibreMap} from 'maplibre-gl';
 import {observe, TransitionTimeout} from './readiness.js';
 import {readCamera} from './flight.js';
 import {poseCovered, type Coverage} from './coverage.js';
-import {drawnLayers, type Pose, type Probe} from './probe.js';
+import {drawnLayers, idealTiles, type Pose, type Probe} from './probe.js';
 import {freeze} from './snapshot.js';
 
 /**
@@ -32,7 +32,7 @@ function restyle(map: LibreMap) {
   map.setRenderWorldCopies(map.getRenderWorldCopies());
 }
 
-function silence(live: LibreMap) {
+export function silence(live: LibreMap, load = true) {
   const own = Object.getOwnPropertyDescriptor(live, 'fire');
   const fire = live.fire;
   Object.defineProperty(live, 'fire', {configurable: true, writable: true, value(this: LibreMap, event: unknown, ...rest: unknown[]) {
@@ -42,6 +42,7 @@ function silence(live: LibreMap) {
       // MapLibre loads tiles for a new camera from its own move listeners, and on zoom also re-evaluates the style
       // (which sources a zoom uses). Unchanged settings run the same updates through public methods, so the warm-up
       // still loads while listeners hear nothing.
+      if (!load) return this;
       if (type === 'zoom') restyle(this);
       else if (type === 'move' || type === 'moveend') this.setRenderWorldCopies(this.getRenderWorldCopies());
       return this;
@@ -49,6 +50,19 @@ function silence(live: LibreMap) {
     return (fire as (...args: unknown[]) => LibreMap).call(this, event, ...rest);
   }});
   return () => { if (own) Object.defineProperty(live, 'fire', own); else delete (live as unknown as Record<string, unknown>).fire; };
+}
+
+/**
+ * minZoom would clamp the warm views to the route's own zoom, whose many tiles don't fit MapLibre's cache.
+ * The camera is above the lifted limit again before it returns, so no camera is ever corrected by it.
+ */
+function liftMinZoom(live: LibreMap, zoom: number) {
+  const own = live.getMinZoom();
+  if (own <= zoom) return () => {};
+  live.setMinZoom(zoom);
+  const lifted = live.getMinZoom();
+  // An app that set its own limit in the meantime keeps that.
+  return () => { if (live.getMinZoom() === lifted) live.setMinZoom(own); };
 }
 
 /** Public methods an app or a control moves the camera with. */
@@ -142,14 +156,17 @@ export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, p
   const restore = silence(live);
   // Done: nothing left to load for the pose, by the warm-up's own test (stale cached coverage is not done yet).
   const report = () => onProgress(poses.filter(pose => settled.has(pose) || (!pending(pose) && poseCovered(pose, coverage))).length, poses.length);
+  const lower = liftMinZoom(live, base);
   let away = false;
   const release = guard(live, () => {
     if (away) { away = false; nativeJumpTo({...origin}, tag); }
+    lower();
     options.onTakenOver();
   });
   const back = async () => {
     away = false;
     nativeJumpTo({...origin}, tag);
+    lower();
     // Out of time: fly anyway. The flight slows down where coverage is missing and reports forced frames.
     // The start view's tiles were on screen moments ago, so this is quick; a few seconds past the deadline at most.
     if (!signal.aborted) await settle(Math.max(deadline, performance.now() + RETURN_MS)).catch(error => { if (!(error instanceof TransitionTimeout)) throw error; });
@@ -169,14 +186,15 @@ export async function warmUp(live: LibreMap, coverage: Coverage, probe: Probe, p
       views++;
       try { await settle(deadline); }
       catch (error) { if (error instanceof TransitionTimeout) break; throw error; }
-      touch(tiles);
+      // What the map really shows there: an app may correct cameras (transformConstrain).
+      touch(idealTiles(live, live, layers));
       if (pending(pose)) settled.add(pose);
       report();
     }
   } finally {
     // Also when aborted or failed: the camera is back at its start before the snapshot goes.
     try { if (away) { await back(); report(); } }
-    finally { release(); snapshot.remove(); restore(); }
+    finally { lower(); release(); snapshot.remove(); restore(); }
   }
   return {views};
 }

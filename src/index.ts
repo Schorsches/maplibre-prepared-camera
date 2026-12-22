@@ -1,11 +1,12 @@
 import type {FlyToOptions, JumpToOptions, Map as LibreMap} from 'maplibre-gl';
 import {rendered, styleParsed, TransitionTimeout} from './readiness.js';
-import {copyCamera, easingFunction, readCamera, waitForView, type AcceptFrame} from './flight.js';
+import {copyCamera, easingFunction, readCamera, unsnapped, waitForView, type AcceptFrame} from './flight.js';
 import {movesCamera, onGesture} from './input.js';
 import {PreparedJump} from './jump.js';
 export type {AcceptFrame, View} from './flight.js';
 import {Probe, type Pose} from './probe.js';
 import {Coverage} from './coverage.js';
+import {finishRoute, samples} from './route.js';
 import {warmUp, WARMUP, FLIGHT} from './warmup.js';
 import {flyGated} from './gated.js';
 import {putCurtain, type Curtain} from './snapshot.js';
@@ -53,6 +54,11 @@ export interface PreparedCameraMapOptions {
   acceptFrame?: AcceptFrame;
   /** Total time one flight may lose to slowing down for coverage before it returns to native pace, in milliseconds. Default 2000. */
   maxHoldMs?: number;
+  /**
+   * Ease into a flight from standstill, which adds up to 200 ms to it. false starts at MapLibre's own speed, about
+   * 40 % of the average. Default true. A flight with its own easing always follows that easing.
+   */
+  softStart?: boolean;
 }
 
 export interface TransitionResult {
@@ -136,6 +142,7 @@ function settings(options: PreparedCameraMapOptions): Settings {
   if (!['idle', 'render'].includes(readiness)) throw new RangeError('readiness');
   const override = options.override ?? true, each = typeof override === 'object' ? override : {flyTo: override, fitBounds: override, jumpTo: override};
   return {override: {flyTo: each.flyTo ?? true, fitBounds: each.fitBounds ?? true, jumpTo: each.jumpTo ?? true}, readiness, acceptFrame: options.acceptFrame,
+    softStart: options.softStart ?? true,
     maxWaitMs: numberOption(options.maxWaitMs ?? 5000, 1, 120000, 'maxWaitMs'),
     maxPrepareMs: numberOption(options.maxPrepareMs ?? 15000, 1, 120000, 'maxPrepareMs'),
     holdMs: numberOption(options.holdMs ?? 10000, 1, 120000, 'holdMs'),
@@ -166,6 +173,8 @@ export class PreparedCameraController extends EventTarget {
   readonly #coverage: Coverage;
   readonly #nativeFlyTo: (options: FlyToOptions, eventData?: object) => unknown;
   readonly #nativeJumpTo: (options: JumpToOptions, eventData?: object) => unknown;
+  /** The map's own jumpTo, to exactly the given camera also with zoomSnap. */
+  readonly #place: (options: JumpToOptions, eventData?: object) => unknown;
   readonly #nativeStop: () => unknown;
   readonly #jump: PreparedJump;
   readonly #restore: (() => void)[] = [];
@@ -186,6 +195,7 @@ export class PreparedCameraController extends EventTarget {
     const fly = map.flyTo, jump = map.jumpTo, stop = map.stop;
     this.#nativeFlyTo = (camera, eventData) => fly.call(map, camera, eventData);
     this.#nativeJumpTo = (camera, eventData) => jump.call(map, camera, eventData);
+    this.#place = (camera, eventData) => unsnapped(map, () => jump.call(map, camera, eventData));
     this.#nativeStop = () => stop.call(map);
     this.#coverage = new Coverage(map);
     this.#jump = new PreparedJump(map, this.#coverage, this.#nativeJumpTo, config.maxWaitMs, () => this.#resizing);
@@ -211,7 +221,9 @@ export class PreparedCameraController extends EventTarget {
     const flyTo = (camera: PreparedFlyToOptions, eventData?: object) => {
       const plain = split(camera ?? {}).camera as FlyToOptions;
       // Calls MapLibre applies at once stay synchronous, exactly as without the plugin.
-      if (camera?.prepared === false || instantly(plain)) { this.cancel(); return this.#nativeFlyTo(plain, eventData); }
+      if (camera?.prepared === false) { this.cancel(); return this.#nativeFlyTo(plain, eventData); }
+      // Only the old picture stays on top until the destination is drawn, as for map.jumpTo.
+      if (instantly(plain)) { this.cancel(); this.#jump.run(() => this.#nativeFlyTo(plain, eventData)); return map; }
       // MapLibre's contract: return the map at once and never reject. Interruptions are normal.
       this.#fly(camera ?? {}, undefined, eventData).catch(error => { if (!isAbort(error)) map.fire('error', {error}); });
       return map;
@@ -391,7 +403,7 @@ export class PreparedCameraController extends EventTarget {
     const duration = await this.#probe.measure(map, flight, signal, deadline);
     signal.throwIfAborted();
     const ease = easingFunction(map, flight);
-    const poses = duration === undefined ? [] : await this.#probe.trace(map, flight, duration, ease, signal);
+    const poses = duration === undefined ? [] : this.#probe.trace(map, flight, samples(duration, ease));
     signal.throwIfAborted();
     return {flight, duration, ease, poses, preparationMs: performance.now() - started};
   }
@@ -439,8 +451,10 @@ export class PreparedCameraController extends EventTarget {
           // A flight right after map.jumpTo starts from that destination: let the user see it first.
           await this.#jump.revealed(attempt.signal);
           plan ??= await this.#plan(camera, attempt.signal, Math.min(end, performance.now() + this.#options.maxWaitMs));
+          attempt.signal.throwIfAborted();
+          if (plan.duration !== undefined) plan = {...plan, poses: finishRoute(this.map, this.#probe!, plan.flight, plan.poses, eventData, this.#place)};
           if (plan.duration !== undefined) await warmUp(this.map, this.#coverage, this.#probe!, plan.poses, attempt.signal, end, {eventData,
-            nativeJumpTo: this.#nativeJumpTo,
+            nativeJumpTo: this.#place,
             onTakenOver: () => this.#abort(job, abortError('The camera was moved')),
             onProgress: (covered, total) => this.dispatchEvent(new CustomEvent('flightprepare', {detail: {covered, total}}))});
           attempt.signal.throwIfAborted();
@@ -465,7 +479,8 @@ export class PreparedCameraController extends EventTarget {
     if (duration === undefined) {
       // MapLibre would not animate: run its own flyTo on the visible map, exactly as the caller asked.
       this.#settle(job);
-      this.#nativeFlyTo({...camera}, eventData);
+      this.#jump.run(() => this.#nativeFlyTo({...camera}, eventData));
+      await this.#jump.revealed(new AbortController().signal);
       return Object.freeze({mode: 'instant', reason: 'instant', samplesReady: 0, preparationMs});
     }
     job.flying = true;
@@ -475,9 +490,9 @@ export class PreparedCameraController extends EventTarget {
     map.on('movestart', interrupted); map.on('styledataloading', restyled); map.on('style.load', restyled);
     job.clean.push(() => { map.off('movestart', interrupted); map.off('styledataloading', restyled); map.off('style.load', restyled); });
     try {
-      const flight = await flyGated(map, camera, duration, poses, this.#coverage, ease, {maxHoldMs, signal: job.controller.signal,
+      const flight = await flyGated(map, camera, duration, poses, this.#coverage, ease, {maxHoldMs, softStart: this.#options.softStart && !camera.easing, signal: job.controller.signal,
         eventData: {...eventData, preparedCamera: FLIGHT},
-        nativeFlyTo: this.#nativeFlyTo, nativeJumpTo: this.#nativeJumpTo,
+        nativeFlyTo: this.#nativeFlyTo, nativeJumpTo: this.#place,
         ungated: () => job.ungated,
         onProgress: k => this.dispatchEvent(new CustomEvent('flightprogress', {detail: {k}})),
         onHold: (heldMs, forced) => this.dispatchEvent(new CustomEvent('flighthold', {detail: {heldMs, forced, reason: 'late-tile'}})),
@@ -568,7 +583,7 @@ export class PreparedCameraController extends EventTarget {
       // the camera, a newer transition replaced this one (it starts from here), or the map is going away.
       const superseded = this.#job !== undefined && this.#job !== job;
       if (shot && !takenOver && !superseded && !this.#disposed) {
-        this.#nativeJumpTo({...origin}, tag);
+        this.#place({...origin}, tag);
         await rendered(map, new AbortController().signal, performance.now() + this.#options.maxWaitMs, 'render').catch(() => {});
       }
       throw error;
