@@ -11,7 +11,8 @@ concurrency:
 jobs:
   test:
     name: MapLibre ${{ matrix.maplibre }} (${{ matrix.shard }})
-    runs-on: ubuntu-latest
+    # Pinned: the Playwright version in package-lock.json does not support newer Ubuntu images.
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -19,8 +20,8 @@ jobs:
         maplibre: ['6.21.0', '6']
         shard: ['1/2', '2/2']
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 22
           cache: npm
