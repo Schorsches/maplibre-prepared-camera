@@ -2,6 +2,9 @@ import type {FlyToOptions, JumpToOptions, Map as LibreMap, OverscaledTileID} fro
 import {styleReady} from './readiness.js';
 import {readCamera} from './flight.js';
 
+/** Added in MapLibre 6.23. */
+type SnapOffset = {getZoomSnapOffset?(): number; setZoomSnapOffset?(offset: number): unknown};
+
 /** A traced pose: eased progress, camera, and the ideal tiles of each tiled source in use there. */
 export type Pose = {k: number; camera: ReturnType<typeof readCamera>; tiles: {sourceId: string; minzoom: number; ids: OverscaledTileID[]}[]};
 
@@ -45,7 +48,7 @@ export class Probe {
       this.map.jumpTo(start);
       const ended = () => { instant = true; };
       this.map.on('moveend', ended);
-      try { this.map.flyTo({...options, easing: () => 0}); } finally { this.map.off('moveend', ended); }
+      try { this.#flyTo(live, {...options, easing: () => 0}); } finally { this.map.off('moveend', ended); }
       this.map.stop();
       return !instant;
     };
@@ -64,26 +67,21 @@ export class Probe {
   }
 
   /**
-   * Steps the probe along MapLibre's own path and records the ideal tiles of every tiled source the
-   * live style draws at each pose. Map.redraw() runs MapLibre's camera frame synchronously, so the
-   * whole trace takes one task instead of one animation frame per pose.
+   * Steps the probe along MapLibre's own path and records the ideal tiles of every tiled source the live style draws
+   * at each eased progress in ks. Map.redraw() runs MapLibre's camera frame synchronously, so the whole trace takes
+   * one task instead of one animation frame per pose.
    */
-  async trace(live: LibreMap, flight: FlyToOptions, duration: number, ease: (t: number) => number,
-    signal: AbortSignal): Promise<Pose[]> {
-    signal.throwIfAborted();
-    const count = Math.max(8, Math.min(48, Math.round(duration / 100)));
+  trace(live: LibreMap, flight: FlyToOptions, ks: readonly number[]): Pose[] {
     this.#sync(live);
     const layers = drawnLayers(live), poses: Pose[] = [];
-    const record = (k: number) => poses.push({k, camera: readCamera(this.map), tiles: idealTiles(this.map, live, layers)});
     this.map.jumpTo(readCamera(live));
-    record(0);
     let target = 0;
-    this.map.flyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => target});
+    this.#flyTo(live, {...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => target});
     try {
-      for (let step = 1; step <= count; step++) {
-        target = step >= count ? 1 : ease(step / count);
+      for (const k of ks) {
+        target = k;
         this.map.redraw();
-        record(target);
+        poses.push({k, camera: readCamera(this.map), tiles: idealTiles(this.map, live, layers)});
       }
     } finally { this.map.stop(); }
     return poses;
@@ -97,7 +95,15 @@ export class Probe {
     try { return idealTiles(this.map, live, layers); } finally { this.map.jumpTo(before); }
   }
 
-  /** Clamping and projection change a flight's path and duration, so the probe follows the live map's. */
+  /** zoomSnap rounds a flight's target. Off again at once: it would also round the cameras the probe jumps to. */
+  #flyTo(live: LibreMap, flight: FlyToOptions) {
+    const p = this.map;
+    p.setZoomSnap(live.getZoomSnap());
+    (p as SnapOffset).setZoomSnapOffset?.((live as SnapOffset).getZoomSnapOffset?.() ?? 0);
+    try { p.flyTo(flight); } finally { p.setZoomSnap(0); }
+  }
+
+  /** Clamping, field of view and projection change a flight's path, duration or tiles, so the probe follows the live map's. */
   #sync(live: LibreMap) {
     const p = this.map, l = limits(live);
     if (p.getMinZoom() !== l.minZoom) p.setMinZoom(l.minZoom);
@@ -106,6 +112,7 @@ export class Probe {
     if (p.getMaxPitch() !== l.maxPitch) p.setMaxPitch(l.maxPitch);
     if (String(p.getMaxBounds()?.toArray()) !== String(l.maxBounds?.toArray())) p.setMaxBounds(l.maxBounds ?? null);
     if (p.getRenderWorldCopies() !== l.renderWorldCopies) p.setRenderWorldCopies(l.renderWorldCopies);
+    if (p.getVerticalFieldOfView() !== live.getVerticalFieldOfView()) p.setVerticalFieldOfView(live.getVerticalFieldOfView());
     const projection = live.getProjection();
     if (JSON.stringify(projection ?? null) !== JSON.stringify(p.getProjection() ?? null)) p.setProjection(projection ?? {type: 'mercator'});
   }

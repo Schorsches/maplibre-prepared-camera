@@ -13,6 +13,14 @@ export function poseCovered(pose: {tiles: readonly {sourceId: string; minzoom: n
 }
 
 /**
+ * Whether waiting can cover the pose: every tile it misses, or an ancestor, is on its way. A tile that MapLibre evicted
+ * or never asked for is not requested before the camera gets there, so no amount of waiting brings it.
+ */
+export function poseArriving(pose: Parameters<typeof poseCovered>[0], coverage: Coverage) {
+  return pose.tiles.every(({sourceId, minzoom, ids}) => ids.every(id => coverage.covered(sourceId, id, minzoom) || coverage.loading(sourceId, id, minzoom)));
+}
+
+/**
  * Knows which tiles the map holds in memory, from MapLibre's own tile events. A tile counts
  * as covered when it, or an ancestor MapLibre would draw in its place, has data.
  */
@@ -41,6 +49,17 @@ export class Coverage {
 
   /** Whether this very tile, not just an ancestor, holds data. */
   has(sourceId: string, id: OverscaledTileID): boolean { return this.#tiles.get(sourceId)?.get(id.key)?.hasData() ?? false; }
+
+  /** Whether this tile or an ancestor MapLibre would draw in its place has been requested and has no data yet. */
+  loading(sourceId: string, id: OverscaledTileID, minzoom: number): boolean {
+    const tiles = this.#tiles.get(sourceId);
+    if (!tiles) return false;
+    for (let z = id.overscaledZ; z >= Math.max(id.overscaledZ - MAX_UNDERZOOMING, minzoom); z--) {
+      const tile = tiles.get(z === id.overscaledZ ? id.key : id.scaledTo(z).key);
+      if (tile && !tile.hasData()) return true;
+    }
+    return false;
+  }
 
   covered(sourceId: string, id: OverscaledTileID, minzoom: number): boolean {
     return this.coveredBy(sourceId, id, minzoom);

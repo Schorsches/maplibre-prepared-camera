@@ -14,6 +14,17 @@ export function readCamera(map: LibreMap) {
     pitch: map.getPitch(), roll: map.getRoll(), padding: map.getPadding(), elevation: map.getCenterElevation()};
 }
 
+/**
+ * Runs a jumpTo that puts the camera exactly where it is told. With the map's zoomSnap option MapLibre rounds the
+ * zoom of every jump, so going back to a camera that was read from the map would otherwise not arrive there.
+ */
+export function unsnapped<T>(map: LibreMap, move: () => T): T {
+  const snap = map.getZoomSnap();
+  if (!snap) return move();
+  map.setZoomSnap(0);
+  try { return move(); } finally { map.setZoomSnap(snap); }
+}
+
 // Applications often reuse and edit the camera object for the next search result.
 export function copyCamera<T extends JumpToOptions | FlyToOptions>(camera: T): T {
   const copy = {...camera};

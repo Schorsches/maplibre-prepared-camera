@@ -42,7 +42,10 @@ export class PreparedJump {
     });
   }
 
-  jump(camera: JumpToOptions, eventData?: object): void {
+  jump(camera: JumpToOptions, eventData?: object): void { this.run(() => this.#native(camera, eventData)); }
+
+  /** Runs a native camera call that arrives at once, such as a flyTo with duration 0, with the old picture on top. */
+  run(move: () => unknown): void {
     const map = this.#map, now = performance.now();
     this.#stream = now - this.#last < STREAM_MS ? this.#stream + 1 : 0;
     this.#last = now;
@@ -53,11 +56,12 @@ export class PreparedJump {
       try { curtain = putCurtainNow(map); } catch { /* no picture to keep: jump natively */ }
     }
     this.#jumping = true;
-    try { this.#native(camera, eventData); }
+    try { move(); }
     catch (error) { curtain?.remove(); throw error; }
     finally { this.#jumping = false; }
     if (!curtain) return;
-    if (this.#covered()) { curtain.remove(); return; }
+    // Still moving: MapLibre animates after all (its reduceMotion option overrides the system setting).
+    if (map.isMoving() || this.#covered()) { curtain.remove(); return; }
     this.#wait(curtain);
   }
 

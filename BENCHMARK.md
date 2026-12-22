@@ -1,6 +1,6 @@
 # Prepared Camera measurements
 
-The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.6.0 on 21 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
+The audit tables were measured with 0.3.0 on 5 December 2026; 0.4.0 changes how the plugin attaches, not the flight, and the benchmark below was rerun with 0.7.0 on 22 December 2026. Unless a row says otherwise, everything below ran in one Linux container: Chromium with SwiftShader (software WebGL2), MapLibre GL JS 6.21.0, plugin defaults. Software rendering is slower and steadier than a GPU, so these numbers describe CI behaviour, not phones. **No real-device results exist yet**; the last section explains how to produce them.
 
 ## CI: local fixture, cold cache
 
@@ -23,18 +23,18 @@ Stretch is visible motion time divided by the requested duration. "Click to firs
 
 | Route | Run | Click to motion | Duration | Stretch | Held | Forced | Frames | Missed | Peak JS heap |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| short | cold | 364 ms | 1761 ms | 0.99 | 0 | 0 | 106 | 0 | 10.9 MiB |
-| short | warm | 83 ms | 1761 ms | 0.99 | 0 | 0 | 106 | 0 | 11.8 MiB |
-| medium | cold | 383 ms | 4466 ms | 1.00 | 0 | 0 | 269 | 0 | 18.0 MiB |
-| medium | warm | 151 ms | 4466 ms | 1.00 | 0 | 0 | 269 | 0 | 19.2 MiB |
-| long | cold | 399 ms | 5377 ms | 1.00 | 0 | 0 | 323 | 0 | 27.7 MiB |
-| long | warm | 150 ms | 5377 ms | 1.00 | 0 | 0 | 323 | 0 | 29.2 MiB |
-| pitched | cold | 416 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 26.2 MiB |
-| pitched | warm | 333 ms | 5686 ms | 1.00 | 0 | 0 | 342 | 0 | 35.2 MiB |
-| globe | cold | 482 ms | 6862 ms | 1.00 | 0 | 0 | 412 | 0 | 35.6 MiB |
-| globe | warm | 367 ms | 6862 ms | 1.00 | 0 | 0 | 412 | 0 | 36.5 MiB |
+| short | cold | 364 ms | 1761 ms | 1.11 | 0 | 0 | 118 | 0 | 11.1 MiB |
+| short | warm | 100 ms | 1761 ms | 1.11 | 0 | 0 | 118 | 0 | 12.1 MiB |
+| medium | cold | 416 ms | 4466 ms | 1.04 | 0 | 0 | 280 | 0 | 18.2 MiB |
+| medium | warm | 150 ms | 4466 ms | 1.04 | 0 | 0 | 280 | 0 | 25.7 MiB |
+| long | cold | 399 ms | 5377 ms | 1.04 | 0 | 0 | 335 | 0 | 28.0 MiB |
+| long | warm | 133 ms | 5377 ms | 1.04 | 0 | 0 | 335 | 0 | 29.3 MiB |
+| pitched | cold | 447 ms | 5686 ms | 1.03 | 0 | 0 | 353 | 0 | 34.5 MiB |
+| pitched | warm | 333 ms | 5686 ms | 1.03 | 0 | 0 | 353 | 0 | 36.3 MiB |
+| globe | cold | 521 ms | 6862 ms | 1.03 | 0 | 0 | 424 | 0 | 35.9 MiB |
+| globe | warm | 398 ms | 6862 ms | 1.03 | 0 | 0 | 424 | 0 | 37.6 MiB |
 
-Medians of 10 consecutive runs with 0.6.0 on 21 December 2026. No run held or forced a frame on any route; click to motion ranged from 331 to 499 ms cold and 82 to 416 ms warm. The duration is the same in every run, because it is no longer measured from animation frames.
+Medians of 10 runs with 0.7.0 on 22 December 2026, two at a time. No run held or forced a frame on any route; click to motion ranged from 348 to 565 ms cold and 83 to 417 ms warm. Stretch is above 1 because of the soft start, which adds about 0.2 s to every flight (0.6.0: 0.99 to 1.00).
 
 ## Emulated phone on a slow link
 
@@ -45,6 +45,9 @@ Chromium phone emulation (390 x 844 at device pixel ratio 3, touch), CPU throttl
 | 0.4.0 | 7.2 to 10.3 s | 2023 to 2075 ms on every flight | 21 to 34 | stopped |
 | 0.5.0 | 0.8 to 14.8 s (first flight longest) | 0 | 0 | native pace throughout |
 | 0.6.0 | 1.0 to 15.3 s (first flight longest) | 0 | 0 | native pace throughout |
+| 0.7.0 | 0.7 to 14.2 s | 0 | 0 | native pace throughout |
+
+The emulation renders about 10 frames per second. Below 20 the flight's clock runs slower than real time instead of skipping ahead, so these flights take longer than asked: stretch 1.7 with 0.6.0 and 1.8 to 2.2 with 0.7.0.
 
 In 0.4.0 the warm-up's coarse tiles (an OpenFreeMap z3 tile is about 550 KB) took 21 to 28 s to load, so the 5 s warm-up deadline cancelled them and the flight stopped dead mid-route. 0.5.0 waits for the route behind the frozen view (up to `maxPrepareMs`, 15 s), warms one level above the apex instead of two, and slows down smoothly instead of stopping if a tile is still late.
 

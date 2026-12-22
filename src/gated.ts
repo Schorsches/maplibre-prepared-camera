@@ -1,7 +1,10 @@
 import type {FlyToOptions, JumpToOptions, Map as LibreMap} from 'maplibre-gl';
-import {poseCovered, type Coverage} from './coverage.js';
+import {poseArriving, poseCovered, type Coverage} from './coverage.js';
 import {govern, LOOKAHEAD_MS, startGovernor} from './governor.js';
 import type {Pose} from './probe.js';
+
+/** MapLibre's default easing starts a flight at about 40 % of its average speed. A soft start eases into it instead. */
+const SOFT_START_MS = 400;
 
 export interface GatedFlight {
   firstMoveAt: number;
@@ -22,7 +25,7 @@ export interface GatedFlight {
  * to native pace and counts each frame that shows a pose without coverage in forcedAdvances.
  */
 export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number, poses: readonly Pose[], coverage: Coverage,
-  ease: (t: number) => number, options: {maxHoldMs: number; signal: AbortSignal; eventData: object;
+  ease: (t: number) => number, options: {maxHoldMs: number; softStart: boolean; signal: AbortSignal; eventData: object;
     onProgress: (k: number) => void; onHold: (heldMs: number, forced: boolean) => void; onTakenOver: () => void;
     /** Called once the flight has reached its end, before the final camera events fire. */
     onFinish: () => void;
@@ -37,13 +40,14 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
   const progress = (t: number) => t >= duration ? 1 : ease(t / duration);
   /**
    * Traced-flight milliseconds from virtual time v to the start of the first segment that ends at an uncovered pose
-   * within the lookahead, or Infinity: a frame inside that segment would show the uncovered pose's tiles.
+   * within the lookahead, or Infinity: a frame inside that segment would show the uncovered pose's tiles. Only poses
+   * whose tiles are on their way count: slowing down for any other loses time and still shows the gap.
    */
   const gapFrom = (v: number) => {
     if (options.ungated()) return Infinity;
     const horizon = Math.min(duration, v + LOOKAHEAD_MS);
     for (let i = firstAtOrAfter(progress(v)), end = firstAtOrAfter(progress(horizon)); i <= end; i++) {
-      if (covered(poses[i]!)) continue;
+      if (covered(poses[i]!) || !poseArriving(poses[i]!, coverage)) continue;
       const edge = i > 0 ? poses[i - 1]!.k : 0;
       if (edge <= progress(v) + 1e-9) return 0;
       // The easing is monotonic: find when the flight reaches the segment's start.
@@ -58,17 +62,18 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
     let virtual = 0, k = 0, last = performance.now(), episode = 0, episodeForced = false;
     let pace = startGovernor(gapFrom(0), maxHoldMs);
     const out: GatedFlight = {firstMoveAt: 0, lastMoveAt: 0, heldMs: 0, forcedAdvances: 0, minSpeed: pace.speed};
-    let done = false;
+    let done = false, resized = false, sinceStart = 0;
+    const softStartMs = options.softStart ? Math.min(SOFT_START_MS, duration / 2) : 0;
     // A resize mid-flight shifts MapLibre's own endpoint, so the traced final pose is applied last.
     const finish = () => {
       done = true; cleanup();
       if (episode > 0) options.onHold(episode, episodeForced);
       options.onFinish();
       live.stop();
-      // Only when the endpoint moved (a resize mid-flight): every extra camera change is another moveend for listeners.
+      // Only when the endpoint moved: every extra camera change is another moveend for listeners.
       const end = poses.at(-1)!.camera, now = live.getCenter();
-      if (Math.abs(now.lng - end.center.lng) > 1e-9 || Math.abs(now.lat - end.center.lat) > 1e-9 || Math.abs(live.getZoom() - end.zoom) > 1e-9 ||
-        Math.abs(live.getBearing() - end.bearing) > 1e-9 || Math.abs(live.getPitch() - end.pitch) > 1e-9)
+      if (resized && (Math.abs(now.lng - end.center.lng) > 1e-9 || Math.abs(now.lat - end.center.lat) > 1e-9 || Math.abs(live.getZoom() - end.zoom) > 1e-9 ||
+        Math.abs(live.getBearing() - end.bearing) > 1e-9 || Math.abs(live.getPitch() - end.pitch) > 1e-9))
         // The probe has no terrain, so its elevation is not the live map's.
         options.nativeJumpTo({...end, elevation: undefined}, options.eventData);
       resolve(out);
@@ -87,8 +92,10 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
       options.onProgress(k);
       if (virtual >= duration) finish();
     };
-    const cleanup = () => { signal.removeEventListener('abort', aborted); live.off('move', moved); live.off('moveend', ended); };
+    const resize = () => { resized = true; };
+    const cleanup = () => { signal.removeEventListener('abort', aborted); live.off('resize', resize); live.off('move', moved); live.off('moveend', ended); };
     signal.addEventListener('abort', aborted, {once: true});
+    live.on('resize', resize);
     live.on('move', moved);
     live.on('moveend', ended);
     options.nativeFlyTo({...flight, duration: 2_000_000_000, maxDuration: 0, easing: () => {
@@ -96,7 +103,10 @@ export function flyGated(live: LibreMap, flight: FlyToOptions, duration: number,
       last = now;
       const before = pace.lostMs;
       pace = govern(pace, dt, gapFrom(virtual), maxHoldMs);
-      const next = Math.min(duration, virtual + pace.speed * dt);
+      // Smoothstep, so that speed and acceleration both start at zero.
+      sinceStart += dt;
+      const s = softStartMs > 0 ? Math.min(1, sinceStart / softStartMs) : 1;
+      const next = Math.min(duration, virtual + pace.speed * s * s * (3 - 2 * s) * dt);
       const candidate = progress(next);
       let ok = true;
       for (let i = firstAtOrAfter(k), end = firstAtOrAfter(candidate); ok && i <= end; i++) ok = covered(poses[i]!);
